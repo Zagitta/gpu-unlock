@@ -33,6 +33,7 @@ struct gu_pcie_gen2 {
 	struct gu_reg_write xp3g[4]; /* absolute VAL/OVR writes, in order */
 	u32 link_config_0, link_config_0_mask, link_config_0_value;
 	u32 ltssm, ltssm_value;
+	u32 gfx_offset, gfx_value; /* optional post-driver GFX override */
 };
 
 /* Header fields that differ between signed Booter images. The common checks

@@ -115,6 +115,21 @@ int gu_pcie_gen2_config(struct pci_dev *pdev, const struct gu_pcie_gen2 *cfg)
 	/* Read back to flush the write before the retrain. */
 	(void)readl(bar + cfg->ltssm);
 
+	/* Re-apply GFX_SPEED_SELECT here as well: this pass runs both before
+	 * nvidia and from the delayed work after nvidia, so a driver init that
+	 * resets the fuse override cannot silently drop it. */
+	if (cfg->gfx_value) {
+		u32 gfx_before = readl(bar + cfg->gfx_offset);
+		u32 gfx_after;
+
+		writel(cfg->gfx_value, bar + cfg->gfx_offset);
+		gfx_after = readl(bar + cfg->gfx_offset);
+		pci_info(pdev,
+			 "gpu_unlock: GFX_SPEED_SELECT %#x -> %#x%s\n",
+			 gfx_before, gfx_after,
+			 gfx_after == cfg->gfx_value ? "" : " (rejected)");
+	}
+
 	pci_iounmap(pdev, bar);
 	pci_disable_device(pdev);
 

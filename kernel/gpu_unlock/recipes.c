@@ -369,6 +369,8 @@ static const struct gu_pcie_gen2 ga10x_cmp90_gen2 = {
 	.link_config_0_value = 2U << 18, /* MAX_RATE = Gen2 */
 	.ltssm = 0x008872cU,
 	.ltssm_value = 0x00000006U,
+	.gfx_offset = 0x00823830U,
+	.gfx_value = 0x00000004U,
 };
 
 static const struct gu_family ga10x_cmp90 = {
