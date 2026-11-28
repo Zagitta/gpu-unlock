@@ -1391,6 +1391,37 @@ static int run_host_writes(struct unlock_transaction_work *work,
 	return 0;
 }
 
+/* GFX_SPEED_SELECT is optional: a rejected write must not break the
+ * compute/Gen2 unlock. It is attempted before and after the final reset
+ * because the CMP 90HX PLM lifetime differs between board revisions. */
+static void run_gfx_override(struct unlock_transaction_work *work,
+			     const char *phase)
+{
+	u32 off = work->card->family->gfx_offset;
+	u32 val = work->card->family->gfx_value;
+	u32 before = 0, after = 0;
+
+	if (!off || !val)
+		return;
+	if (read_bar(work, off, &before) || inaccessible(before)) {
+		dev_warn(&work->pdev->dev,
+			 "gpu_unlock: %s GFX_SPEED_SELECT read failed/inaccessible\n",
+			 phase);
+		return;
+	}
+	write_bar(work, off, val);
+	if (read_bar(work, off, &after) || inaccessible(after)) {
+		dev_warn(&work->pdev->dev,
+			 "gpu_unlock: %s GFX_SPEED_SELECT readback failed\n",
+			 phase);
+		return;
+	}
+	dev_info(&work->pdev->dev,
+		 "gpu_unlock: %s GFX_SPEED_SELECT %#x -> %#x%s\n",
+		 phase, before, after,
+		 after == val ? "" : " (rejected)");
+}
+
 /* PCI configuration can be ready before BAR0. The 610 BIF restore path waits
  * for PMC_BOOT_0 to match the saved chip ID before touching engine registers.
  * Transient badf/all-ones reads are expected only inside this bounded wait.
@@ -1643,7 +1674,11 @@ int gpu_unlock_610_unlock(const struct gu_device *device, const struct gpu_unloc
 	if (!ret)
 		ret = run_host_writes(work, &work->card->family->host);
 	if (!ret)
+		run_gfx_override(work, "pre-reset");
+	if (!ret)
 		ret = unlock_transaction_reset(work);
+	if (!ret)
+		run_gfx_override(work, "post-reset");
 	/* Never leave the V67 signature published for a later stock boot. */
 	if (ret && (work->state == GU_PUBLISHED || work->state == GU_ACTIVE))
 		restore_stock_signature(work);

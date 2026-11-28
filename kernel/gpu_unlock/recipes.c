@@ -339,6 +339,11 @@ static const struct gu_reg_write ga10x_cmp90_plm[] = {
 	{ GU_FEAT_PLM_OFFSET,		0xffffffff },
 	{ CMP90_ECC_MASK,	0xffffffff }, /* FEAT_OVR_ECC_PLM */
 	{ CMP90_XVE_MASK,	0xffffffff }, /* XVE PLM: PRIV_MISC_1 + LTSSM */
+	/* GFX_SPEED_SELECT gate. The V67 chain allows only one extra
+	 * booter write per cold boot on this VBIOS (the 6th write times
+	 * out), so do not add the full rejoin16 list here.
+	 */
+	{ 0x00823b04U,	0xffffffff },
 };
 
 /* The CMP 90HX is a GA102-100 mining card; its VBIOS fuses the PCIe link to
@@ -377,6 +382,8 @@ static const struct gu_family ga10x_cmp90 = {
 	.feat_plm = GU_FEAT_PLM_OFFSET,
 	.feat_ss0 = GU_FEAT_SS0_OFFSET,
 	.feat_ss1 = GU_FEAT_SS1_OFFSET,
+	.gfx_offset = 0x00823830U, /* GFX_SPEED_SELECT */
+	.gfx_value = 0x00000004U,
 	.gen2 = &ga10x_cmp90_gen2,
 };
 

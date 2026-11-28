@@ -74,6 +74,7 @@ struct gu_family {
 	const char *loader; /* NULL when this family has no generic loader */
 	u8 fwsec_version;
 	u32 feat_plm, feat_ss0, feat_ss1;
+	u32 gfx_offset, gfx_value; /* optional GFX_SPEED_SELECT override */
 	bool turing_layout; /* VBIOS FB-range register and no MMU lock */
 	const struct gu_pcie_gen2 *gen2; /* optional PCIe Gen2 speed path */
 };
