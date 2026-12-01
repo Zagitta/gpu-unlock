@@ -11,6 +11,9 @@
 #include <linux/slab.h>
 #include <linux/sysfs.h>
 #include <linux/version.h>
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 4, 0)
+#include <linux/umh.h>
+#endif
 
 #include "firmware.h"
 #include "overrides.h"
