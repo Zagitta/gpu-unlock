@@ -5,7 +5,11 @@
 #include <linux/io.h>
 
 #define GU_HBM_POLL_MS 20u
+/* A failed switch held every CPU for nothing: do not repeat it at the poll rate. */
+#define GU_HBM_RETRY_MS 1000u
 #define GU_HBM_MIN_IDLE_MS 100u
+/* Long enough to stay busy between the kernels of a model load or warm-up. */
+#define GU_HBM_IDLE_MS 5000u
 /* The lab-tested beta profile uses a 540 MHz VCO, below the MODS solver floor. */
 #define GU_HBM_IDLE_MDIV 1u
 #define GU_HBM_IDLE_NDIV 20u

@@ -280,7 +280,7 @@ struct gu_options gu_config_resolve(const char *pci_name)
 		.enabled = GU_OPT_RESUME,
 		.hbm = {
 			.mode = GU_HBM_OFF,
-			.idle_ms = GU_HBM_MIN_IDLE_MS,
+			.idle_ms = GU_HBM_IDLE_MS,
 			.poll_ms = GU_HBM_POLL_MS,
 			.ndiv = GU_HBM_IDLE_NDIV,
 			.pldiv = GU_HBM_IDLE_PLDIV,
