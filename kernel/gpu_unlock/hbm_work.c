@@ -76,13 +76,6 @@ static void end(struct gu_hbm_worker *worker, int pm)
 		pm_runtime_put(&worker->pdev->dev);
 }
 
-static const char *mode_name(enum gu_hbm_mode mode)
-{
-	static const char * const names[] = { "auto", "busy", "idle" };
-
-	return names[mode];
-}
-
 static void sample(struct gu_hbm_worker *worker)
 {
 	struct gu_hbm *hbm = &worker->hbm;
@@ -185,7 +178,7 @@ static void poll(struct work_struct *work)
 		worker->last_access = pm < 0 ? pm : 0;
 		device_unlock(&worker->pdev->dev);
 	}
-	queue(worker, msecs_to_jiffies(GU_HBM_POLL_MS));
+	queue(worker, msecs_to_jiffies(worker->hbm.policy.poll_ms));
 }
 
 static void restore_locked(struct gu_hbm_worker *worker)
@@ -260,7 +253,7 @@ static int pm_notify(struct notifier_block *nb, unsigned long event, void *unuse
 	return NOTIFY_DONE;
 }
 
-struct gu_hbm_worker *gu_hbm_start(struct pci_dev *pdev)
+struct gu_hbm_worker *gu_hbm_start(struct pci_dev *pdev, const struct gu_hbm_policy *policy)
 {
 	struct gu_hbm_worker *worker;
 	int ret;
@@ -268,7 +261,7 @@ struct gu_hbm_worker *gu_hbm_start(struct pci_dev *pdev)
 	worker = kzalloc(sizeof(*worker), GFP_KERNEL);
 	if (!worker)
 		return ERR_PTR(-ENOMEM);
-	gu_hbm_init(&worker->hbm);
+	gu_hbm_init(&worker->hbm, policy);
 	worker->pdev = pdev;
 	INIT_DELAYED_WORK(&worker->work, poll);
 	worker->pci_nb.notifier_call = pci_notify;
@@ -289,10 +282,9 @@ struct gu_hbm_worker *gu_hbm_start(struct pci_dev *pdev)
 	if (ret)
 		goto fail;
 	worker->pm_registered = true;
-	pci_info(pdev, "gpu_unlock: HBM governor registered mode=%s idle_ms=%llu poll_ms=%u idle_ndiv=%u idle_pldiv=%u idle_refresh=%u transition=fb-stop/bypass\n",
-		 mode_name(worker->hbm.policy.mode),
-		 (unsigned long long)(GU_HBM_IDLE_NS / 1000000), GU_HBM_POLL_MS,
-		 GU_HBM_IDLE_NDIV, GU_HBM_IDLE_PLDIV, GU_HBM_IDLE_REFRESH);
+	pci_info(pdev, "gpu_unlock: HBM governor registered mode=%s idle_ms=%u poll_ms=%u idle_ndiv=%u idle_pldiv=%u idle_refresh=%u transition=fb-stop/bypass\n",
+		 gu_hbm_mode_names[policy->mode], policy->idle_ms, policy->poll_ms,
+		 policy->ndiv, policy->pldiv, policy->refresh);
 	pci_dev_lock(pdev);
 	WRITE_ONCE(worker->bound, nvidia(pdev));
 	pci_dev_unlock(pdev);

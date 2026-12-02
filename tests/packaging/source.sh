@@ -27,6 +27,7 @@ cmp packaging/source-files "$temp/actual"
 make -s DESTDIR="$temp/install" install-dkms
 test -f "$temp/install/usr/src/gpu-unlock-$(cat VERSION)/main.c"
 test ! -e "$temp/install/usr/src/gpu-unlock-$(cat VERSION)/private.c"
+cmp packaging/boot/modprobe.conf "$temp/install/usr/lib/modprobe.d/gpu-unlock.conf"
 git archive "$commit" | tar -tf - > "$temp/archive"
 if grep -Eq '(^|/)(emulator|integration|private[.]|fwsec/)' "$temp/archive"; then
     echo "Private material entered the release archive" >&2

@@ -11,7 +11,7 @@ build() {
     for binary in sh modprobe modinfo mkdir ln rm grep cat; do
         add_binary "$binary"
     done
-    add_symlink /usr/lib/firmware/nvidia/gpu-unlock /sys/kernel/gpu_unlock/overrides
+    add_symlink /usr/lib/firmware/nvidia/gu /sys/kernel/gpu_unlock/overrides
     if [[ " ${HOOKS[*]} " == *' systemd '* ]]; then
         add_file /usr/lib/systemd/system/gpu-unlock-overrides.service
         add_symlink /usr/lib/systemd/system/sysinit.target.wants/gpu-unlock-overrides.service ../gpu-unlock-overrides.service

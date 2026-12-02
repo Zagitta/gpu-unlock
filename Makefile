@@ -59,8 +59,7 @@ firmware:
 assets: inputs
 	$(MAKE) firmware
 
-# The module source. It does nothing unless gpu_unlock.targets= is on the
-# kernel command line.
+# The module source and early boot helpers.
 install-dkms: install-overrides
 	grep -qx 'PACKAGE_VERSION="$(VERSION)"' kernel/gpu_unlock/dkms.conf
 	grep -q 'MODULE_VERSION("$(VERSION)")' kernel/gpu_unlock/main.c
@@ -74,7 +73,7 @@ install-overrides:
 	install -Dm644 packaging/boot/overrides.service $(DESTDIR)/usr/lib/systemd/system/gpu-unlock-overrides.service
 	install -d $(DESTDIR)/usr/lib/systemd/system/sysinit.target.wants $(DESTDIR)/usr/lib/firmware/nvidia
 	ln -sfn ../gpu-unlock-overrides.service $(DESTDIR)/usr/lib/systemd/system/sysinit.target.wants/gpu-unlock-overrides.service
-	ln -sfn /sys/kernel/gpu_unlock/overrides $(DESTDIR)/usr/lib/firmware/nvidia/gpu-unlock
+	ln -sfn /sys/kernel/gpu_unlock/overrides $(DESTDIR)/usr/lib/firmware/nvidia/gu
 
 install-firmware:
 	install -Dm644 -t $(DESTDIR)$(FWDIR) $(addprefix $(ASSETS)/,$(FIRMWARE_FILES))

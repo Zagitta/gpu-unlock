@@ -30,8 +30,8 @@ DIRECTORY = range(14, 109, 5)
 MAX_IFR_SIZE = 0x20000
 # Keep in sync with the Ampere and Ada entries in recipes.c.
 SUPPORTED_DEVICES = {
-    # GA100: CMP 170HX 8GB/10GB
-    0x20C2, 0x2082,
+    # GA100: CMP 170HX 8GB/10GB, A100 PCIe 80GB
+    0x20C2, 0x2082, 0x20B5,
     # GA102
     0x2200, 0x2203, 0x2204, 0x2205, 0x2206, 0x2207, 0x2208, 0x220A,
     0x220D, 0x2216, 0x222B, 0x222F,
@@ -112,7 +112,18 @@ def enable_een(een):
     raise ValueError("EEN journal is exhausted; refusing to enable ECC")
 
 
-def patch_ifr(data, enable_ecc=False):
+def match_pci_identity(img, identity):
+    if len(img) != 64 or img[:8] != b"IMG\x01\x00\x40\x00\x00":
+        raise ValueError("Unvalidated IMG format; refusing to update PCI identity")
+    patched = bytearray(img)
+    # IMG v1.0: eight-byte header, 16-byte version, then four PCI IDs.
+    struct.pack_into("<4H", patched, 24, identity["device"], identity["vendor"],
+                     int(identity["subsystem_device"], 16),
+                     int(identity["subsystem_vendor"], 16))
+    return bytes(patched)
+
+
+def patch_ifr(data, enable_ecc=False, identity=None):
     objects = parse_ifr(data)
     missing = [tag for tag in DEFAULTS if tag not in objects]
     if missing and data[8:10] != bytes(2):
@@ -128,12 +139,16 @@ def patch_ifr(data, enable_ecc=False):
         patched[slot:slot + 5] = struct.pack("<3sH", tag, offset)
         patched.extend(DEFAULTS[tag])
         objects[tag] = DEFAULTS[tag]
+    replacements = {}
+    if identity is not None:
+        replacements[b"IMG"] = match_pci_identity(objects.get(b"IMG", b""), identity)
     if enable_ecc:
-        een = enable_een(objects[b"EEN"])
+        replacements[b"EEN"] = enable_een(objects[b"EEN"])
+    for tag, obj in replacements.items():
         offset = next(struct.unpack_from("<H", patched, slot + 3)[0]
-                      for slot in DIRECTORY if patched[slot:slot + 3] == b"EEN")
-        patched[offset:offset + len(een)] = een
-        objects[b"EEN"] = een
+                      for slot in DIRECTORY if patched[slot:slot + 3] == tag)
+        patched[offset:offset + len(obj)] = obj
+        objects[tag] = obj
     result = bytes(patched)
     verified = parse_ifr(result)
     if any(verified[tag] != obj for tag, obj in objects.items() if tag != b"ROM"):
@@ -226,9 +241,11 @@ def provision(executable, bdf, backup_parent, dry_run=False, enable_ecc=False):
     if run_nvflash(executable, bdf, log, "--save", original):
         raise RuntimeError(f"NVFlash backup failed; see {log}. Nothing flashed.")
     before = seal_export(original)
-    patched, added = patch_ifr(before, enable_ecc=enable_ecc)
+    patched, added = patch_ifr(before, enable_ecc=enable_ecc, identity=identity)
+    identity_updated = parse_ifr(before)[b"IMG"] != parse_ifr(patched)[b"IMG"]
     write_file(candidate, patched)
     manifest = {"target": identity, "added": added, "enable_ecc": enable_ecc,
+                "pci_identity_updated": identity_updated,
                 "nvflash": executable,
                 "sha256": {"original.ifr": hashlib.sha256(before).hexdigest(),
                            "patched.ifr": hashlib.sha256(patched).hexdigest()}}
@@ -238,10 +255,14 @@ def provision(executable, bdf, backup_parent, dry_run=False, enable_ecc=False):
         return directory
     if added:
         print("Added " + ", ".join(added) + ".", flush=True)
+    if identity_updated:
+        print(f"IMG PCI identity updated to {identity['vendor']:04x}:{identity['device']:04x} "
+              f"(subsystem {int(identity['subsystem_vendor'], 16):04x}:"
+              f"{int(identity['subsystem_device'], 16):04x}).", flush=True)
     if enable_ecc:
         print("EEN requests ECC enabled at the next boot.", flush=True)
     else:
-        print("Existing objects preserved. New EEN defaults to disabled.", flush=True)
+        print("Existing EEN/ECC objects preserved. New EEN defaults to disabled.", flush=True)
     if dry_run:
         print("Dry run complete; nothing flashed.")
         return directory

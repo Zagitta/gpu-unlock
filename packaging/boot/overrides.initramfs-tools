@@ -16,4 +16,4 @@ for binary in modprobe modinfo mkdir ln rm grep cat; do
     copy_exec "$(command -v "$binary")"
 done
 mkdir -p "$DESTDIR/usr/lib/firmware/nvidia"
-ln -s /sys/kernel/gpu_unlock/overrides "$DESTDIR/usr/lib/firmware/nvidia/gpu-unlock"
+ln -s /sys/kernel/gpu_unlock/overrides "$DESTDIR/usr/lib/firmware/nvidia/gu"

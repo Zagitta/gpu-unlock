@@ -65,7 +65,7 @@ make DESTDIR=%{buildroot} ASSETS="$PWD/assets" \
 %{_prefix}/lib/modprobe.d/gpu-unlock.conf
 %{_prefix}/lib/systemd/system/gpu-unlock-overrides.service
 %{_prefix}/lib/systemd/system/sysinit.target.wants/gpu-unlock-overrides.service
-%{_prefix}/lib/firmware/nvidia/gpu-unlock
+%{_prefix}/lib/firmware/nvidia/gu
 
 %files firmware
 %license %{_defaultlicensedir}/gpu-unlock-firmware

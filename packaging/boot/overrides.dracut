@@ -12,7 +12,7 @@ install() {
     inst_simple /usr/lib/modprobe.d/gpu-unlock.conf
     /usr/lib/gpu-unlock/prepare-overrides --driver-mode "$kernel" > "$initdir/usr/lib/gpu-unlock/driver-mode"
     mkdir -p "$initdir/usr/lib/firmware/nvidia"
-    ln -s /sys/kernel/gpu_unlock/overrides "$initdir/usr/lib/firmware/nvidia/gpu-unlock"
+    ln -s /sys/kernel/gpu_unlock/overrides "$initdir/usr/lib/firmware/nvidia/gu"
     if dracut_module_included systemd; then
         inst_simple /usr/lib/systemd/system/gpu-unlock-overrides.service
         mkdir -p "$initdir/usr/lib/systemd/system/sysinit.target.wants"

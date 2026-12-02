@@ -14,6 +14,7 @@
 #include <linux/sysfs.h>
 #include <linux/workqueue.h>
 
+#include "config.h"
 #include "fuses.h"
 #include "ecc.h"
 #include "inforom.h"
@@ -26,27 +27,16 @@
 #include "hbm.h"
 #include "overrides.h"
 
-static char *targets;
-module_param(targets, charp, 0444);
-MODULE_PARM_DESC(targets, "\"all\" or comma-separated PCI addresses of supported Ampere cards to unlock");
-
 static bool resume = true;
 module_param(resume, bool, 0644);
-MODULE_PARM_DESC(resume, "Unlock the cards again after resume from suspend, which powers them off (default: on)");
-
-static bool runtime_resume;
-module_param(runtime_resume, bool, 0444);
-MODULE_PARM_DESC(runtime_resume, "Experimental: restore unlocks before NVIDIA runtime resume (default: off)");
-
-static bool vram_temps = true;
-module_param(vram_temps, bool, 0444);
-MODULE_PARM_DESC(vram_temps, "Report the VRAM temperatures of supported cards through hwmon, unlocked or not (default: on)");
+MODULE_PARM_DESC(resume, "Global switch for restoring unlocks after system suspend (default: on)");
 
 /* A target card. Those unlocked at boot stay listed, with a reference, to be
  * unlocked again after each resume. */
 struct card {
 	struct list_head node;
 	struct gu_device device;
+	struct gu_options options;
 	bool unlocked;
 	bool prepared;
 	struct device *pm;
@@ -140,12 +130,14 @@ static int unlock_runtime(void *data)
 }
 
 /* Serial preparation publishes an immutable cache for the following workers. */
-static int prepare_cards(void)
+static int prepare_cards(bool for_resume)
 {
 	struct card *card;
 	int ret, error = 0;
 
 	list_for_each_entry(card, &cards, node) {
+		if (for_resume && !card->pm)
+			continue;
 		ret = gpu_unlock_load_shared(&card->device, &shared);
 		card->prepared = !ret;
 		if (ret) {
@@ -161,15 +153,19 @@ static int prepare_cards(void)
 static void unlock_cards(void)
 {
 	struct card *card;
+	bool keep_runtime = false;
 
-	prepare_cards();
+	prepare_cards(false);
 	/* Publish the completed cache only after every selected family is prepared. */
 	list_for_each_entry(card, &cards, node) {
 		if (card->prepared)
 			async_schedule_domain(unlock_one, card, &unlock_domain);
 	}
 	async_synchronize_full_domain(&unlock_domain);
-	if (runtime_resume) {
+	list_for_each_entry(card, &cards, node)
+		if (card->unlocked && (card->options.enabled & GU_OPT_RUNTIME_RESUME))
+			keep_runtime = true;
+	if (keep_runtime) {
 		/* Transfer the boot cache to an immutable runtime cache. It remains
 		 * available even when runtime resume happens during system sleep. */
 		runtime_shared = shared;
@@ -205,7 +201,7 @@ static int gpu_unlock_pm_notify(struct notifier_block *nb, unsigned long event, 
 			cancel_delayed_work_sync(&card->relink);
 		if (event != PM_SUSPEND_PREPARE || !READ_ONCE(resume))
 			break;
-		ret = prepare_cards();
+		ret = prepare_cards(true);
 		if (ret) {
 			gpu_unlock_release_shared(&shared);
 			WRITE_ONCE(pm_suspending, false);
@@ -376,68 +372,55 @@ static void relink_work(struct work_struct *work)
 		queue_relink(card, GU_RELINK_SETTLE);
 }
 
-/* True when the comma-separated targets list names this PCI device. */
-static bool listed(const char *name)
-{
-	const char *entry, *end;
-
-	for (entry = targets; *entry; entry = *end ? end + 1 : end) {
-		end = strchrnul(entry, ',');
-		if (strlen(name) == end - entry && !strncasecmp(name, entry, end - entry))
-			return true;
-	}
-	return false;
-}
-
-static void report_unmatched(void)
-{
-	const char *entry, *end;
-	struct card *card;
-	bool matched;
-
-	for (entry = targets; *entry; entry = *end ? end + 1 : end) {
-		end = strchrnul(entry, ',');
-		matched = false;
-		list_for_each_entry(card, &cards, node) {
-			const char *name = pci_name(card->device.pdev);
-
-			if (strlen(name) == end - entry && !strncasecmp(name, entry, end - entry)) {
-				matched = true;
-				break;
-			}
-		}
-		if (!matched)
-			pr_err("gpu_unlock: no supported card at \"%.*s\"\n",
-			       (int)(end - entry), entry);
-	}
-}
-
-static int unlock_targets(void)
+static int collect_cards(void)
 {
 	struct pci_dev *pdev = NULL;
-	struct card *card, *next;
 	const struct gu_card *recipe;
-	bool all, enumerated = true;
-	int ret;
 
-	all = !strcmp(targets, "all");
 	while ((pdev = next_supported(pdev, &recipe))) {
-		if (!all && !listed(pci_name(pdev)))
+		struct gu_options options = gu_config_resolve(pci_name(pdev));
+		enum gu_vram kind = recipe->family->vram;
+		struct card *card;
+
+		if (!(options.enabled & GU_OPT_UNLOCK))
+			options.enabled &= ~(GU_OPT_RESUME | GU_OPT_RUNTIME_RESUME);
+		if (kind != GU_VRAM_HBM || !(options.enabled & GU_OPT_UNLOCK))
+			options.hbm.mode = GU_HBM_OFF;
+		if (kind == GU_VRAM_NONE)
+			options.enabled &= ~GU_OPT_VRAM_TEMPS;
+		pci_info(pdev, "gpu_unlock: config unlock=%u resume=%u runtime_resume=%u vram_temps=%u hbm_idle=%s\n",
+			 !!(options.enabled & GU_OPT_UNLOCK),
+			 READ_ONCE(resume) && (options.enabled & GU_OPT_RESUME),
+			 !!(options.enabled & GU_OPT_RUNTIME_RESUME),
+			 !!(options.enabled & GU_OPT_VRAM_TEMPS),
+			 gu_hbm_mode_names[options.hbm.mode]);
+		if (options.enabled & GU_OPT_VRAM_TEMPS)
+			gu_vram_add(pdev, kind);
+		if (!(options.enabled & GU_OPT_UNLOCK))
 			continue;
 		card = kzalloc(sizeof(*card), GFP_KERNEL);
 		if (!card) {
 			pci_err(pdev, "gpu_unlock: card allocation failed\n");
-			enumerated = false;
 			pci_dev_put(pdev);
-			break;
+			return -ENOMEM;
 		}
 		card->device.pdev = pci_dev_get(pdev);
 		card->device.recipe = recipe;
+		card->options = options;
 		INIT_DELAYED_WORK(&card->relink, relink_work);
 		list_add_tail(&card->node, &cards);
 	}
-	if (!all && enumerated)
-		report_unmatched();
+	gu_config_report_unmatched();
+	return 0;
+}
+
+static int activate_cards(void)
+{
+	struct card *card, *next;
+	int ret;
+
+	if (list_empty(&cards))
+		return 0;
 	/* nvidia loads once this returns: every card must be finished by then. */
 	unlock_cards();
 	ret = gu_overrides_publish();
@@ -448,8 +431,8 @@ static int unlock_targets(void)
 		if (!card->unlocked)
 			drop_card(card);
 	list_for_each_entry(card, &cards, node) {
-		if (card->device.recipe->family->vram == GU_VRAM_HBM) {
-			card->hbm = gu_hbm_start(card->device.pdev);
+		if (card->options.hbm.mode != GU_HBM_OFF) {
+			card->hbm = gu_hbm_start(card->device.pdev, &card->options.hbm);
 			if (IS_ERR(card->hbm)) {
 				ret = PTR_ERR(card->hbm);
 				card->hbm = NULL;
@@ -457,14 +440,16 @@ static int unlock_targets(void)
 				return ret;
 			}
 		}
-		card->pm = gu_pm_add(&card->device.pdev->dev, unlock_again, card);
-		if (IS_ERR(card->pm)) {
-			ret = PTR_ERR(card->pm);
-			card->pm = NULL;
-			pci_err(card->device.pdev, "gpu_unlock: PM helper registration failed (%d)\n", ret);
-			return ret;
+		if (card->options.enabled & GU_OPT_RESUME) {
+			card->pm = gu_pm_add(&card->device.pdev->dev, unlock_again, card);
+			if (IS_ERR(card->pm)) {
+				ret = PTR_ERR(card->pm);
+				card->pm = NULL;
+				pci_err(card->device.pdev, "gpu_unlock: PM helper registration failed (%d)\n", ret);
+				return ret;
+			}
 		}
-		if (runtime_resume) {
+		if (card->options.enabled & GU_OPT_RUNTIME_RESUME) {
 			card->runtime_pm = gu_runtime_pm_add(card->device.pdev,
 							   unlock_runtime, card);
 			if (IS_ERR(card->runtime_pm)) {
@@ -528,14 +513,17 @@ static void gu_sleep_unlock(unsigned int flags)
 static int __init gpu_unlock_init(void)
 {
 	unsigned int flags = gu_sleep_lock();
-	int ret = 0;
+	int ret;
 
 	/* Child PM devices cannot be added in the middle of a sleep transition. */
-	if (targets && *targets)
-		ret = unlock_targets();
-	if (!ret && vram_temps)
+	ret = gu_config_init();
+	if (!ret)
+		ret = collect_cards();
+	if (!ret)
+		ret = activate_cards();
+	if (!ret)
 		gu_vram_publish();
-	if (ret)
+	else
 		gpu_unlock_cleanup();
 	gu_sleep_unlock(flags);
 	return ret;

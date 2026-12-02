@@ -20,7 +20,6 @@
 #include <linux/slab.h>
 #include <linux/workqueue.h>
 
-#include "recipes.h"
 #include "vram.h"
 
 #define FBPA_BASE      0x00900000u
@@ -286,25 +285,22 @@ static void poll(struct work_struct *work)
 		schedule_delayed_work(&poll_work, POLL_INTERVAL);
 }
 
-void gu_vram_publish(void)
+void gu_vram_add(struct pci_dev *pdev, enum gu_vram kind)
 {
-	struct pci_dev *pdev = NULL;
-	const struct gu_card *recipe;
 	struct vram *v;
 
-	while ((pdev = pci_get_device(PCI_VENDOR_ID_NVIDIA, PCI_ANY_ID, pdev))) {
-		recipe = gu_card_find(pdev->device);
-		if (!recipe || recipe->family->vram == GU_VRAM_NONE)
-			continue;
-		v = kzalloc(sizeof(*v), GFP_KERNEL);
-		if (!v) {
-			pci_dev_put(pdev);
-			break;
-		}
-		v->pdev = pci_dev_get(pdev);
-		v->kind = recipe->family->vram;
-		list_add_tail(&v->node, &vrams);
+	v = kzalloc(sizeof(*v), GFP_KERNEL);
+	if (!v) {
+		pci_warn(pdev, "gpu_unlock: could not allocate VRAM monitoring state\n");
+		return;
 	}
+	v->pdev = pci_dev_get(pdev);
+	v->kind = kind;
+	list_add_tail(&v->node, &vrams);
+}
+
+void gu_vram_publish(void)
+{
 	if (!list_empty(&vrams))
 		schedule_delayed_work(&poll_work, 0);
 }

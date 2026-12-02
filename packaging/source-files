@@ -31,6 +31,8 @@ firmware/extract_gsp.py
 firmware/fetch_artifacts.py
 kernel/gpu_unlock/Kbuild
 kernel/gpu_unlock/Makefile
+kernel/gpu_unlock/config.c
+kernel/gpu_unlock/config.h
 kernel/gpu_unlock/device.h
 kernel/gpu_unlock/diagnostic.h
 kernel/gpu_unlock/dkms.conf
@@ -110,5 +112,7 @@ tests/pcie/bar1.c
 tests/pcie/bar1.sh
 tests/pm/runtime.c
 tests/pm/runtime.sh
+tests/vbios/overrides.c
+tests/vbios/overrides.sh
 tests/vbios/power.c
 tests/vbios/power.sh

@@ -36,7 +36,7 @@ test -f "$src/overrides.c"
 test -x /usr/lib/gpu-unlock/prepare-overrides
 test -x /usr/lib/gpu-unlock/apply-procfs-override
 test -f /usr/lib/modprobe.d/gpu-unlock.conf
-test "$(readlink /usr/lib/firmware/nvidia/gpu-unlock)" = /sys/kernel/gpu_unlock/overrides
+test "$(readlink /usr/lib/firmware/nvidia/gu)" = /sys/kernel/gpu_unlock/overrides
 test -f /usr/lib/systemd/system/gpu-unlock-overrides.service
 test -f "$fw/gsp_ga10x.bin"
 test -f "$fw/booter_load_ga102.bin"
@@ -53,5 +53,5 @@ test ! -e "$boot"
 test ! -e /usr/lib/gpu-unlock/prepare-overrides
 test ! -e /usr/lib/gpu-unlock/apply-procfs-override
 test ! -e /usr/lib/modprobe.d/gpu-unlock.conf
-test ! -L /usr/lib/firmware/nvidia/gpu-unlock
+test ! -L /usr/lib/firmware/nvidia/gu
 echo "packages install and remove cleanly"

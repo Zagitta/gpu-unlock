@@ -4,20 +4,29 @@
 
 #include <linux/io.h>
 
-#define GU_HBM_POLL_MS 20
-#define GU_HBM_IDLE_NS 100000000ull
+#define GU_HBM_POLL_MS 20u
+#define GU_HBM_MIN_IDLE_MS 100u
+/* The lab-tested beta profile uses a 540 MHz VCO, below the MODS solver floor. */
+#define GU_HBM_IDLE_MDIV 1u
 #define GU_HBM_IDLE_NDIV 20u
 #define GU_HBM_IDLE_PLDIV 1u
 #define GU_HBM_IDLE_REFRESH 48u
+#define GU_HBM_IDLE_REFRESH_MIN 6u
+#define GU_HBM_NDIV_MIN 40u
+#define GU_HBM_NDIV_MAX 255u
+#define GU_HBM_PLDIV_MAX 8u
 
 enum gu_hbm_mode {
+	GU_HBM_UNSET,
+	GU_HBM_OFF,
 	GU_HBM_AUTO,
-	GU_HBM_BUSY,
-	GU_HBM_IDLE,
+	GU_HBM_MODE_COUNT,
 };
 
+extern const char *const gu_hbm_mode_names[GU_HBM_MODE_COUNT];
+
 struct gu_hbm_policy {
-	u32 ndiv, pldiv, refresh, idle_ms;
+	u32 ndiv, pldiv, refresh, idle_ms, poll_ms;
 	enum gu_hbm_mode mode;
 };
 
@@ -39,14 +48,14 @@ struct gu_hbm {
 
 /* Called with PCI access held. Only poll and restore write registers. */
 bool gu_hbm_booted(void __iomem *bar);
-void gu_hbm_init(struct gu_hbm *hbm);
+void gu_hbm_init(struct gu_hbm *hbm, const struct gu_hbm_policy *policy);
 int gu_hbm_poll(struct gu_hbm *hbm, void __iomem *bar, u64 now);
 int gu_hbm_restore(struct gu_hbm *hbm, void __iomem *bar);
 void gu_hbm_reset(struct gu_hbm *hbm);
 
 struct pci_dev;
 struct gu_hbm_worker;
-struct gu_hbm_worker *gu_hbm_start(struct pci_dev *pdev);
+struct gu_hbm_worker *gu_hbm_start(struct pci_dev *pdev, const struct gu_hbm_policy *policy);
 void gu_hbm_remove(struct gu_hbm_worker *worker);
 
 #endif

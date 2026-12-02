@@ -20,6 +20,7 @@
 #define PLL_COEFF       0x3c98u
 #define PLL_LOCK        0x20u
 #define PLL_BYPASS      0x400u
+#define MDIV_MASK       0xffu
 #define NDIV_MASK       0xff00u
 #define PLDIV_MASK      0x3f0000u
 #define CLOCK_MASK      (NDIV_MASK | PLDIV_MASK)
@@ -34,6 +35,11 @@
 #define COUNT_MASK      0x7fffffffu
 /* Stay well below a 31-bit counter wrap even at the highest PMU clock. */
 #define MAX_SAMPLE_NS   1000000000ull
+#define PLL_REF_MHZ     27u
+#define PLL_VCO_MIN_MHZ 800u
+#define PLL_VCO_MAX_MHZ 1620u
+#define HBM_IDLE_MIN_MHZ 540u
+#define HBM_MDIV2_MAX_MHZ 1080u
 
 static const u32 counter_addr[] = {
 	0x10be40, 0x10be80, 0x10bec0, 0x10bfc0, 0x10be00,
@@ -63,14 +69,10 @@ bool gu_hbm_booted(void __iomem *bar)
 	       ((gsp & 7) == 3 || (gsp & 7) == 5);
 }
 
-void gu_hbm_init(struct gu_hbm *hbm)
+void gu_hbm_init(struct gu_hbm *hbm, const struct gu_hbm_policy *policy)
 {
 	memset(hbm, 0, sizeof(*hbm));
-	hbm->policy = (struct gu_hbm_policy) {
-		.ndiv = GU_HBM_IDLE_NDIV, .pldiv = GU_HBM_IDLE_PLDIV,
-		.refresh = GU_HBM_IDLE_REFRESH, .idle_ms = GU_HBM_IDLE_NS / 1000000,
-		.mode = GU_HBM_AUTO,
-	};
+	hbm->policy = *policy;
 }
 
 void gu_hbm_reset(struct gu_hbm *hbm)
@@ -90,6 +92,24 @@ static u32 idle_coeff(const struct gu_hbm *hbm)
 {
 	return (hbm->busy_coeff & ~CLOCK_MASK) |
 		(hbm->policy.ndiv << 8) | (hbm->policy.pldiv << 16);
+}
+
+static bool idle_clock_supported(const struct gu_hbm_policy *policy, u32 mdiv)
+{
+	u32 numerator = PLL_REF_MHZ * policy->ndiv;
+	u32 divider = mdiv * policy->pldiv;
+
+	/* Preserve the existing opt-in lab clock outside the MODS solver range. */
+	if (mdiv == GU_HBM_IDLE_MDIV && policy->ndiv == GU_HBM_IDLE_NDIV &&
+	    policy->pldiv == GU_HBM_IDLE_PLDIV)
+		return true;
+	if (mdiv < 1 || mdiv > 2 || policy->ndiv < GU_HBM_NDIV_MIN ||
+	    policy->ndiv > GU_HBM_NDIV_MAX || !policy->pldiv || policy->pldiv > GU_HBM_PLDIV_MAX)
+		return false;
+	/* Compare before division to keep fractional MHz at the boundaries. */
+	return numerator >= PLL_VCO_MIN_MHZ * mdiv && numerator <= PLL_VCO_MAX_MHZ * mdiv &&
+	       numerator >= HBM_IDLE_MIN_MHZ * divider &&
+	       (mdiv == 1 || numerator <= HBM_MDIV2_MAX_MHZ * divider);
 }
 
 static int capture_profile(struct gu_hbm *hbm, void __iomem *bar)
@@ -121,8 +141,10 @@ static int capture_profile(struct gu_hbm *hbm, void __iomem *bar)
 	if (!readable(cfg) || (cfg & (PLL_LOCK | 1)) != (PLL_LOCK | 1) ||
 	    (cfg & ((1u << 7) | (1u << 10))))
 		return problem(hbm, -EAGAIN, "HBM PLL not ready", first + PLL_CFG, cfg);
-	if (!readable(coeff) || !(coeff & 0xff) || !(coeff & 0x3f0000))
+	if (!readable(coeff) || !(coeff & MDIV_MASK) || !(coeff & PLDIV_MASK))
 		return problem(hbm, -EAGAIN, "invalid HBM PLL coefficient", first + PLL_COEFF, coeff);
+	if (!idle_clock_supported(&hbm->policy, coeff & MDIV_MASK))
+		return problem(hbm, -EOPNOTSUPP, "HBM idle clock outside supported limits", first + PLL_COEFF, coeff);
 	if (!(i & GU_PLM_HOST_WRITE) || (i & 0xfff00000u) == 0xbad00000u)
 		return problem(hbm, -EAGAIN, "HBM PLL access closed", first + PLL_PLM, i);
 	hbm->fbpas = mask;
@@ -454,18 +476,6 @@ int gu_hbm_poll(struct gu_hbm *hbm, void __iomem *bar, u64 now)
 		ret = capture_profile(hbm, bar);
 		if (ret)
 			return ret;
-	}
-	if (hbm->policy.mode == GU_HBM_BUSY)
-		return gu_hbm_restore(hbm, bar);
-	if (hbm->policy.mode == GU_HBM_IDLE) {
-		if (!hbm->baseline) {
-			ret = gu_hbm_restore(hbm, bar);
-			if (ret)
-				return ret;
-		}
-		ret = hbm->idle ? 0 : enter_idle(hbm, bar);
-		hbm->baseline = !ret;
-		return ret;
 	}
 	if (!hbm->baseline) {
 		ret = gu_hbm_restore(hbm, bar);

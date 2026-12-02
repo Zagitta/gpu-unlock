@@ -21,9 +21,12 @@
 struct override {
 	struct list_head node;
 	struct pci_dev *pdev;
+	struct override *source;
 	struct bin_attribute attr;
+	size_t size;
 	u8 index;
-	char name[sizeof("ffffffff-FF")];
+	bool checksum;
+	char name[12];
 	u8 data[];
 };
 
@@ -40,36 +43,56 @@ static int override_notify(struct notifier_block *nb, unsigned long event, void 
 	struct device *dev = data;
 	struct override *record;
 	struct pci_dev *pdev;
-	char *argv[] = { "/usr/lib/gpu-unlock/apply-procfs-override", NULL, NULL, NULL };
+	char **argv, *specs, *cursor;
 	char *env[] = { "HOME=/", "PATH=/usr/sbin:/usr/bin:/sbin:/bin", NULL };
+	size_t count = 0, i = 0, stride = sizeof("FF=") + sizeof(record->name);
 	int ret;
 
 	if (event != BUS_NOTIFY_BOUND_DRIVER || !READ_ONCE(legacy_overrides) ||
 	    !dev->driver || strcmp(dev->driver->name, "nvidia"))
 		return NOTIFY_DONE;
 	pdev = to_pci_dev(dev);
+	list_for_each_entry(record, &records, node)
+		if (record->pdev == pdev)
+			count++;
+	if (!count)
+		return NOTIFY_DONE;
+	if (!dev->driver->owner || dev->driver->owner->state != MODULE_STATE_COMING) {
+		pci_warn(pdev, "gpu_unlock: legacy VBIOS overrides require initial NVIDIA module loading; reboot after a driver rebind or hotplug\n");
+		return NOTIFY_DONE;
+	}
+	argv = kmalloc_array(count + 3, sizeof(*argv), GFP_KERNEL);
+	specs = kmalloc_array(count, stride, GFP_KERNEL);
+	if (!argv || !specs) {
+		kfree(specs);
+		kfree(argv);
+		pci_warn(pdev, "gpu_unlock: out of memory preparing legacy VBIOS overrides\n");
+		return NOTIFY_OK;
+	}
+	/* PCI probing has finished, but initial module loading has not
+	 * published NVIDIA's character devices yet. The helper checks
+	 * that adapter initialization is deferred before writing procfs.
+	 * Never take the already-held PCI lock or load modules here. */
+	argv[0] = "/usr/lib/gpu-unlock/apply-procfs-override";
+	argv[1] = (char *)pci_name(pdev);
+	cursor = specs;
 	list_for_each_entry(record, &records, node) {
 		if (record->pdev != pdev)
 			continue;
-		if (!dev->driver->owner || dev->driver->owner->state != MODULE_STATE_COMING) {
-			pci_warn(pdev, "gpu_unlock: legacy VBIOS overrides require initial NVIDIA module loading; reboot after a driver rebind or hotplug\n");
-			return NOTIFY_DONE;
-		}
-		/* PCI probing has finished, but initial module loading has not
-		 * published NVIDIA's character devices yet. The helper checks
-		 * that adapter initialization is deferred before writing procfs.
-		 * Never take the already-held PCI lock or load modules here. */
-		argv[1] = (char *)pci_name(pdev);
-		argv[2] = record->name;
-		ret = call_usermodehelper(argv[0], argv, env, UMH_WAIT_PROC);
-		/* UMH_WAIT_PROC returns the child's wait status. */
-		if (ret == (10 << 8))
-			pci_warn(pdev, "gpu_unlock: legacy VBIOS overrides require options nvidia NVreg_GpuInitOnProbe=0; rebuild the initramfs if NVIDIA loads there, then reboot\n");
-		else if (ret)
-			pci_warn(pdev, "gpu_unlock: legacy VBIOS override helper failed (%d); check gpu_unlock messages\n", ret);
-		return NOTIFY_OK;
+		snprintf(cursor, stride, "%02X=%s", record->index, record->source->name);
+		argv[2 + i++] = cursor;
+		cursor += stride;
 	}
-	return NOTIFY_DONE;
+	argv[2 + count] = NULL;
+	ret = call_usermodehelper(argv[0], argv, env, UMH_WAIT_PROC);
+	kfree(specs);
+	kfree(argv);
+	/* UMH_WAIT_PROC returns the child's wait status. */
+	if (ret == (10 << 8))
+		pci_warn(pdev, "gpu_unlock: legacy VBIOS overrides require options nvidia NVreg_GpuInitOnProbe=0; rebuild the initramfs if NVIDIA loads there, then reboot\n");
+	else if (ret)
+		pci_warn(pdev, "gpu_unlock: legacy VBIOS override helper failed (%d); check gpu_unlock messages\n", ret);
+	return NOTIFY_OK;
 }
 
 static struct notifier_block override_nb = {
@@ -113,23 +136,30 @@ static void free_overrides(struct list_head *head)
 }
 
 static int add_override(struct list_head *head, struct pci_dev *pdev,
-			const u8 *data, size_t size)
+			const u8 *data, size_t size, bool checksum)
 {
 	struct override *record;
-	/* The pending list contains only this GPU's successfully added records. */
-	unsigned int index = list_empty(head) ? 0 :
-		list_last_entry(head, struct override, node)->index + 1;
 
-	if (index > 0xff)
-		return -E2BIG;
+	/* GSP applies every romOverride slot before validating checksums, so
+	 * replace an earlier checksum record for the same owning ROM image. */
+	if (checksum) {
+		list_for_each_entry(record, head, node) {
+			if (record->checksum && record->size == size &&
+			    size >= 10 && !memcmp(record->data, data, 10)) {
+				memcpy(record->data, data, size);
+				list_move_tail(&record->node, head);
+				return 0;
+			}
+		}
+	}
 
 	record = kzalloc(sizeof(*record) + size, GFP_KERNEL);
 	if (!record)
 		return -ENOMEM;
 	record->pdev = pci_dev_get(pdev);
-	record->index = index;
+	record->size = size;
+	record->checksum = checksum;
 	memcpy(record->data, data, size);
-	init_binary(&record->attr, record->name, record->data, size);
 	list_add_tail(&record->node, head);
 	return 0;
 }
@@ -148,7 +178,7 @@ static int capture_ecc(struct list_head *pending, struct pci_dev *pdev,
 		pci_err(pdev, "gpu_unlock: cannot generate ECC VBIOS override (%d)\n", ret);
 		return ret;
 	}
-	ret = add_override(pending, pdev, data, sizeof(data));
+	ret = add_override(pending, pdev, data, sizeof(data), false);
 	if (!ret)
 		pci_info(pdev, "gpu_unlock: generated ECC override BIOS=%02x.%02x.%02x.%02x.%02x offset=%#x value=%#x\n",
 			 data[0], data[1], data[2], data[3], data[4],
@@ -170,9 +200,9 @@ static int capture_power(struct list_head *pending, struct pci_dev *pdev,
 			pci_warn(pdev, "gpu_unlock: power-limit override unavailable for this VBIOS (%d)\n", ret);
 		return 0;
 	}
-	ret = add_override(pending, pdev, power, sizeof(power));
+	ret = add_override(pending, pdev, power, sizeof(power), false);
 	if (!ret)
-		ret = add_override(pending, pdev, checksum, sizeof(checksum));
+		ret = add_override(pending, pdev, checksum, sizeof(checksum), true);
 	if (!ret)
 		pci_info(pdev, "gpu_unlock: generated power-limit override with factory default preserved\n");
 	return ret;
@@ -191,9 +221,9 @@ static int capture_gpc_offset(struct list_head *pending, struct pci_dev *pdev,
 			pci_warn(pdev, "gpu_unlock: core-offset override unavailable for this VBIOS (%d)\n", ret);
 		return 0;
 	}
-	ret = add_override(pending, pdev, data, sizeof(data));
+	ret = add_override(pending, pdev, data, sizeof(data), false);
 	if (!ret)
-		ret = add_override(pending, pdev, checksum, sizeof(checksum));
+		ret = add_override(pending, pdev, checksum, sizeof(checksum), true);
 	if (!ret)
 		pci_info(pdev, "gpu_unlock: generated +/- %u MHz core-offset range; no offset selected\n", offset_mhz);
 	return ret;
@@ -212,9 +242,9 @@ static int capture_p8(struct list_head *pending, struct pci_dev *pdev,
 			pci_warn(pdev, "gpu_unlock: P8 override unavailable for this VBIOS (%d)\n", ret);
 		return 0;
 	}
-	ret = add_override(pending, pdev, p8, sizeof(p8));
+	ret = add_override(pending, pdev, p8, sizeof(p8), false);
 	if (!ret)
-		ret = add_override(pending, pdev, checksum, sizeof(checksum));
+		ret = add_override(pending, pdev, checksum, sizeof(checksum), true);
 	if (!ret)
 		pci_info(pdev, "gpu_unlock: generated P8 override with %u MHz idle floors; factory P0 preserved\n",
 			 minimum_mhz);
@@ -280,6 +310,18 @@ int gu_overrides_capture(const struct gu_device *device)
 		ret = capture_p8(&pending, pdev, rom, size, recipe->p8_min_mhz);
 	if (ret)
 		goto free;
+	{
+		struct override *record;
+		unsigned int index = 0;
+
+		list_for_each_entry(record, &pending, node) {
+			if (index > 0xff) {
+				ret = -E2BIG;
+				goto free;
+			}
+			record->index = index++;
+		}
+	}
 	/* Each card publishes its complete bundle, even with parallel unlocks. */
 	mutex_lock(&records_lock);
 	list_splice_tail_init(&pending, &records);
@@ -292,33 +334,88 @@ unmap:
 	return ret;
 }
 
+static void format_base36(char *buf, size_t size, unsigned int value)
+{
+	static const char digits[] = "0123456789abcdefghijklmnopqrstuvwxyz";
+	char rev[12];
+	size_t n = 0, i = 0;
+
+	do {
+		rev[n++] = digits[value % 36];
+		value /= 36;
+	} while (value && n < sizeof(rev));
+	while (n && i + 1 < size)
+		buf[i++] = rev[--n];
+	buf[i] = '\0';
+}
+
+/* Match NVIDIA pci_str_to_bdf() short forms to stay within Linux's 1024-byte
+ * charp module parameter limit on multi-GPU systems. */
+static int format_bdf(char *buf, size_t size, const struct pci_dev *pdev)
+{
+	unsigned int domain = pci_domain_nr(pdev->bus);
+	unsigned int bus = pdev->bus->number;
+	unsigned int slot = PCI_SLOT(pdev->devfn);
+	unsigned int func = PCI_FUNC(pdev->devfn);
+
+	if (domain) {
+		if (func)
+			return scnprintf(buf, size, "%x:%x:%x.%x", domain, bus, slot, func);
+		return scnprintf(buf, size, "%x:%x:%x", domain, bus, slot);
+	}
+	if (func)
+		return scnprintf(buf, size, "%x:%x.%x", bus, slot, func);
+	return scnprintf(buf, size, "%x:%x", bus, slot);
+}
+
 int gu_overrides_publish(void)
 {
-	struct override *record;
+	struct override *record, *iter;
 	struct pci_dev *previous = NULL;
-	unsigned int bundle = 0;
-	size_t size = 1, used = 0;
+	unsigned int blob_id = 0;
+	size_t size = 64, used = 0;
 	int ret;
 
-	list_for_each_entry(record, &records, node)
-		size += 160;
+	list_for_each_entry(record, &records, node) {
+		struct override *match = NULL;
+
+		list_for_each_entry(iter, &records, node) {
+			if (iter == record)
+				break;
+			if (iter->source == iter && iter->size == record->size &&
+			    !memcmp(iter->data, record->data, record->size)) {
+				match = iter;
+				break;
+			}
+		}
+		if (match) {
+			record->source = match;
+		} else {
+			record->source = record;
+			format_base36(record->name, sizeof(record->name), blob_id++);
+			init_binary(&record->attr, record->name, record->data, record->size);
+		}
+		size += 64;
+	}
 	config = kzalloc(size, GFP_KERNEL);
 	if (!config)
 		return -ENOMEM;
 	if (!list_empty(&records)) {
+		bool first = true;
+
 		used += scnprintf(config + used, size - used,
 			"options nvidia NVreg_RegistryBinaryFilePerDevice=\"");
 		list_for_each_entry(record, &records, node) {
 			if (record->pdev != previous) {
-				if (previous)
-					bundle++;
-				used += scnprintf(config + used, size - used, "pci=%s;", pci_name(record->pdev));
+				if (!first)
+					used += scnprintf(config + used, size - used, ";");
+				used += scnprintf(config + used, size - used, "pci=");
+				used += format_bdf(config + used, size - used, record->pdev);
 				previous = record->pdev;
+				first = false;
 			}
-			/* Capture completes in parallel; assign names to the final bundles. */
-			snprintf(record->name, sizeof(record->name), "%x-%02X", bundle, record->index);
 			used += scnprintf(config + used, size - used,
-				"romOverride%02X=gpu-unlock/%s;", record->index, record->name);
+				";romOverride%02X=gu/%s", record->index, record->source->name);
 		}
 		used += scnprintf(config + used, size - used, "\"\n");
 	}
@@ -329,6 +426,8 @@ int gu_overrides_publish(void)
 	if (!firmware)
 		return -ENOMEM;
 	list_for_each_entry(record, &records, node) {
+		if (record->source != record)
+			continue;
 		ret = sysfs_create_bin_file(firmware, &record->attr);
 		if (ret)
 			return ret;
@@ -352,11 +451,14 @@ void gu_overrides_remove(void)
 	if (firmware) {
 		kobject_del(firmware);
 		kobject_put(firmware);
+		firmware = NULL;
 	}
 	if (directory) {
 		kobject_del(directory);
 		kobject_put(directory);
+		directory = NULL;
 	}
 	free_overrides(&records);
 	kfree(config);
+	config = NULL;
 }

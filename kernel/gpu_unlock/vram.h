@@ -2,8 +2,12 @@
 #ifndef GPU_UNLOCK_VRAM_H
 #define GPU_UNLOCK_VRAM_H
 
-/* Serve the VRAM temperatures of every supported card through hwmon, each
- * card once nvidia has started it. Call once no unlock is running. */
+#include "recipes.h"
+
+struct pci_dev;
+
+/* Stage cards during enumeration. Start polling after the unlocks finish. */
+void gu_vram_add(struct pci_dev *pdev, enum gu_vram kind);
 void gu_vram_publish(void);
 void gu_vram_remove(void);
 

@@ -5,4 +5,4 @@ usr/share/doc/gpu-unlock
 usr/lib/gpu-unlock
 usr/lib/modprobe.d/gpu-unlock.conf
 usr/lib/systemd
-usr/lib/firmware/nvidia/gpu-unlock
+usr/lib/firmware/nvidia/gu
