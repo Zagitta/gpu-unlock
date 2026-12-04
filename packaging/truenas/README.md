@@ -86,8 +86,10 @@ exactly one card. Nothing takes effect until the next full power-off.
    Do not restart middlewared: the card is already in use, so the loader
    would only skip it, and every TrueNAS service restarts with it.
 3. Power off fully, then power on. A warm reboot is not enough after
-   `nvidia` has used the card. A card that is the boot display stays blank
-   for a moment while it resets.
+   `nvidia` has used the card. A card that is the boot display goes blank
+   when it resets and stays blank: TrueNAS does not bring a console back on
+   it. To get a local console, boot once with `gpu_unlock.disable` (see
+   Rollback).
 4. Check:
    ```sh
    journalctl -b -t gpu-unlock             # loader: insmod exit 0
