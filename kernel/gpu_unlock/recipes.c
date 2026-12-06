@@ -447,3 +447,25 @@ const struct gu_card *gu_card_find(u16 device)
 			return &cards[i];
 	return NULL;
 }
+
+/* The family of a card the device table misses, from the PMC_BOOT_0
+ * implementation code the unlock itself re-checks on the hardware. */
+const struct gu_family *gu_family_from_chip(u32 impl)
+{
+	static const struct {
+		u32 impl;
+		const struct gu_family *family;
+	} chips[] = {
+		{ 0x162, &tu102 }, { 0x164, &tu102 }, { 0x166, &tu102 },
+		{ 0x170, &ga100 },
+		{ 0x172, &ga10x }, { 0x173, &ga10x }, { 0x174, &ga10x },
+		{ 0x176, &ga10x }, { 0x177, &ga10x },
+		{ 0x192, &ad10x }, { 0x193, &ad10x }, { 0x194, &ad10x },
+		{ 0x196, &ad10x }, { 0x197, &ad10x },
+	};
+	size_t i;
+	for (i = 0; i < sizeof(chips) / sizeof(chips[0]); i++)
+		if (chips[i].impl == impl)
+			return chips[i].family;
+	return NULL;
+}

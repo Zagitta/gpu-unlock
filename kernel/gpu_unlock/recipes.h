@@ -71,4 +71,5 @@ struct gu_card {
 #define GU_WRITE_TABLE(t) { .entries = (t), .count = sizeof(t) / sizeof((t)[0]) }
 
 const struct gu_card *gu_card_find(u16 device);
+const struct gu_family *gu_family_from_chip(u32 impl);
 #endif
