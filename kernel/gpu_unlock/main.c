@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include <linux/async.h>
 #include <linux/init.h>
+#include <linux/io.h>
 #include <linux/list.h>
 #include <linux/module.h>
 #include <linux/pci.h>
@@ -13,17 +14,21 @@
 
 static char *targets;
 module_param(targets, charp, 0444);
-MODULE_PARM_DESC(targets, "\"all\" or comma-separated PCI addresses of supported Ampere cards to unlock");
+MODULE_PARM_DESC(targets,
+	"\"all\" or comma-separated PCI addresses of cards to unlock; an address"
+	" missing from the card table is identified from the hardware instead");
 
 static bool resume = true;
 module_param(resume, bool, 0644);
 MODULE_PARM_DESC(resume, "Unlock the cards again after resume from suspend, which powers them off (default: on)");
 
 /* A target card. Those unlocked at boot stay listed, with a reference, to be
- * unlocked again after each resume. */
+ * unlocked again after each resume. A card identified through the chip family
+ * instead of the device table carries its own gu_card in here. */
 struct card {
 	struct list_head node;
 	struct gu_device device;
+	struct gu_card recipe;
 	bool unlocked;
 	bool prepared;
 };
@@ -32,15 +37,50 @@ static LIST_HEAD(cards);
 static ASYNC_DOMAIN_EXCLUSIVE(unlock_domain);
 static struct gpu_unlock_610_shared shared;
 
-/* The next supported NVIDIA card after from, like pci_get_device(). */
-static struct pci_dev *next_supported(struct pci_dev *from, const struct gu_card **recipe)
+/* The next NVIDIA display function after from, like pci_get_device(). */
+static struct pci_dev *next_display(struct pci_dev *from)
 {
 	struct pci_dev *pdev = from;
 
 	while ((pdev = pci_get_device(PCI_VENDOR_ID_NVIDIA, PCI_ANY_ID, pdev)))
-		if ((*recipe = gu_card_find(pdev->device)))
+		if ((pdev->class >> 8) == PCI_CLASS_DISPLAY_VGA ||
+		    (pdev->class >> 8) == PCI_CLASS_DISPLAY_3D)
 			return pdev;
 	return NULL;
+}
+
+/* PMC_BOOT_0 of an unbound card, to identify a card the device table misses. */
+static int probe_chip(struct pci_dev *pdev, u32 *impl)
+{
+	void __iomem *bar;
+	u32 boot0;
+	int ret;
+
+	ret = pci_request_region(pdev, 0, "gpu_unlock");
+	if (ret)
+		return ret;
+	ret = pci_enable_device_mem(pdev);
+	if (ret)
+		goto err_region;
+	bar = pci_iomap(pdev, 0, 0);
+	if (!bar) {
+		ret = -ENOMEM;
+		goto err_disable;
+	}
+	boot0 = ioread32(bar); /* PMC_BOOT_0 */
+	pci_iounmap(pdev, bar);
+	pci_disable_device(pdev);
+	pci_release_region(pdev, 0);
+	if (!boot0 || boot0 == ~0u)
+		return -EIO;
+	*impl = (boot0 >> 20) & 0x1ff;
+	return 0;
+
+err_disable:
+	pci_disable_device(pdev);
+err_region:
+	pci_release_region(pdev, 0);
+	return ret;
 }
 
 /* At boot, before nvidia binds the card. Runs concurrently for each card. */
@@ -167,13 +207,15 @@ static int __init gpu_unlock_init(void)
 	struct pci_dev *pdev = NULL;
 	struct card *card, *next;
 	const struct gu_card *recipe;
+	const struct gu_family *family;
+	u32 impl;
 	bool all, enumerated = true;
 
 	/* Loaded ahead of nvidia on every boot; the command line is the opt-in. */
 	if (!targets || !*targets)
 		return 0;
 	all = !strcmp(targets, "all");
-	while ((pdev = next_supported(pdev, &recipe))) {
+	while ((pdev = next_display(pdev))) {
 		if (!all && !listed(pci_name(pdev)))
 			continue;
 		card = kzalloc(sizeof(*card), GFP_KERNEL);
@@ -183,8 +225,35 @@ static int __init gpu_unlock_init(void)
 			pci_dev_put(pdev);
 			break;
 		}
+		recipe = gu_card_find(pdev->device);
+		if (recipe) {
+			card->device.recipe = recipe;
+		} else {
+			/* A card named by address that the device table misses:
+			 * identify the chip family from the hardware and accept
+			 * it if that family has a recipe. "all" never gets here,
+			 * and unlock_610 re-checks the chip on the card before it
+			 * writes anything. */
+			if (probe_chip(pdev, &impl)) {
+				pci_info(pdev, "gpu_unlock: card not in the table, PMC_BOOT_0 unreadable, skipped\n");
+				kfree(card);
+				continue;
+			}
+			family = gu_family_from_chip(impl);
+			if (!family) {
+				pci_info(pdev, "gpu_unlock: card not in the table, chip implementation %#x has no recipe, skipped\n",
+					 impl);
+				kfree(card);
+				continue;
+			}
+			card->recipe.device = pdev->device;
+			card->recipe.chip = impl;
+			card->recipe.family = family;
+			card->device.recipe = &card->recipe;
+			pci_info(pdev, "gpu_unlock: device %#06x not in the table, accepted as implementation %#x, family %s\n",
+				 pdev->device, impl, family->name);
+		}
 		card->device.pdev = pci_dev_get(pdev);
-		card->device.recipe = recipe;
 		list_add_tail(&card->node, &cards);
 	}
 	if (!all && enumerated)

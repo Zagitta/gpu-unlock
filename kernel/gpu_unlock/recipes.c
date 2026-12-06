@@ -383,6 +383,7 @@ static const struct gu_family tu102 = {
 #define GA103(id) { id, 0x173, &ga10x }
 #define GA104(id) { id, 0x174, &ga10x }
 #define GA106(id) { id, 0x176, &ga10x }
+#define GA107(id) { id, 0x177, &ga10x }
 
 static const struct gu_card cards[] = {
 	/* TU102: RTX 2080 Ti, Titan RTX */
@@ -432,6 +433,10 @@ static const struct gu_card cards[] = {
 	GA106(0x2501), GA106(0x2503), GA106(0x2504), GA106(0x2505),
 	GA106(0x2507), GA106(0x2508), GA106(0x2509), GA106(0x252f),
 	GA106(0x2544),
+
+	/* GA107: RTX 2050 Laptop 0x25ed is hardware-tested upstream (PR #357);
+	 * 0x25a5 (RTX 3050 Mobile) is not yet reported. */
+	GA107(0x25a5), GA107(0x25ed),
 };
 
 const struct gu_card *gu_card_find(u16 device)
@@ -440,5 +445,27 @@ const struct gu_card *gu_card_find(u16 device)
 	for (i = 0; i < sizeof(cards) / sizeof(cards[0]); i++)
 		if (cards[i].device == device)
 			return &cards[i];
+	return NULL;
+}
+
+/* The family of a card the device table misses, from the PMC_BOOT_0
+ * implementation code the unlock itself re-checks on the hardware. */
+const struct gu_family *gu_family_from_chip(u32 impl)
+{
+	static const struct {
+		u32 impl;
+		const struct gu_family *family;
+	} chips[] = {
+		{ 0x162, &tu102 }, { 0x164, &tu102 }, { 0x166, &tu102 },
+		{ 0x170, &ga100 },
+		{ 0x172, &ga10x }, { 0x173, &ga10x }, { 0x174, &ga10x },
+		{ 0x176, &ga10x }, { 0x177, &ga10x },
+		{ 0x192, &ad10x }, { 0x193, &ad10x }, { 0x194, &ad10x },
+		{ 0x196, &ad10x }, { 0x197, &ad10x },
+	};
+	size_t i;
+	for (i = 0; i < sizeof(chips) / sizeof(chips[0]); i++)
+		if (chips[i].impl == impl)
+			return chips[i].family;
 	return NULL;
 }
