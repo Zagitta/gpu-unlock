@@ -217,10 +217,14 @@ int gu_falcon_hs(const struct gu_falcon_io *io, const struct gu_falcon_engine *e
 	memset(evidence, 0, sizeof(*evidence));
 	if (program->dma > ~0ull - program->code_off ||
 	    program->dma + program->code_off < program->code_va ||
-	    program->dma > ~0ull - program->data_off)
+	    program->dma > ~0ull - program->data_off ||
+	    (program->os_code_size && program->dma > ~0ull - program->os_code_off))
 		return -ERANGE;
 	code_src = program->dma + program->code_off - program->code_va;
 	if (!falcon_dma_valid(program->code_pa, program->code_va, code_src, program->code_size) ||
+	    (program->os_code_size && !falcon_dma_valid(0, 0,
+						     program->dma + program->os_code_off,
+						     program->os_code_size)) ||
 	    (program->data_size && !falcon_dma_valid(program->data_pa, 0,
 						  program->dma + program->data_off, program->data_size)))
 		return -EINVAL;
