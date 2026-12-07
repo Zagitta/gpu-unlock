@@ -222,6 +222,9 @@ int gu_falcon_hs(const struct gu_falcon_io *io, const struct gu_falcon_engine *e
 		return -ERANGE;
 	code_src = program->dma + program->code_off - program->code_va;
 	if (!falcon_dma_valid(program->code_pa, program->code_va, code_src, program->code_size) ||
+	    (program->os_code_size && !falcon_dma_valid(0, 0,
+						     program->dma + program->os_code_off,
+						     program->os_code_size)) ||
 	    (program->data_size && !falcon_dma_valid(program->data_pa, 0,
 						  program->dma + program->data_off, program->data_size)))
 		return -EINVAL;
