@@ -56,10 +56,20 @@ key need no new enrollment.
 
 ## 3. Package it as a local RPM
 
-Save this as `gpu-unlock-local.spec` in the checkout. The two `%global` lines
-matter: by default `rpmbuild` strips `.ko` files, and stripping removes the
-appended signature, so the packaged module would be refused under Secure Boot
-(`modinfo` then shows no `signer`).
+Save this as `gpu-unlock-local.spec` in the checkout. Three details matter:
+
+- The two `%global` lines disable `rpmbuild`'s default `.ko` stripping, which
+  otherwise removes the appended signature so Secure Boot refuses the module
+  (`modinfo` then shows no `signer`).
+- `%post` and `%postun` run `depmod -a`: `rpm-ostree` only runs `depmod` when
+  the kernel itself changes, and without `gpu_unlock` in `modules.dep` dracut
+  silently skips `force_drivers` and leaves the module and firmware out of the
+  initramfs.
+- The dracut drop-in is named `00-gpu-unlock.conf` rather than
+  `gpu-unlock.conf`: dracut applies `dracut.conf.d` in name order, and images
+  such as Bazzite ship `99-nvidia.conf` (digits sort before letters), which
+  would otherwise load `nvidia` first and fail with `unlock failed (-16)`
+  (`-EBUSY`).
 
 ```spec
 # rpmbuild --define "kver <uname -r>" --define "kcore <kernel-core version-release>"
@@ -81,15 +91,19 @@ gpu_unlock built and signed locally for %{kver}, with the generated firmware.
 
 %install
 install -Dm644 %{_sourcedir}/gpu_unlock.ko %{buildroot}/usr/lib/modules/%{kver}/extra/gpu_unlock.ko
-for f in booter_load_ga102.bin gsp_ga10x.bin gsp_boot_ga102.bin gsp_boot_desc_ga102.bin v67-ga102-610.43.03.bin; do
-    install -Dm644 %{_sourcedir}/assets/$f %{buildroot}/usr/lib/firmware/gpu-unlock/610.43.03/$f
-done
-install -Dm644 %{_sourcedir}/dracut.conf %{buildroot}/usr/lib/dracut/dracut.conf.d/gpu-unlock.conf
+install -Dm644 -t %{buildroot}/usr/lib/firmware/gpu-unlock/610.43.03 %{_sourcedir}/assets/*.bin
+install -Dm644 %{_sourcedir}/dracut.conf %{buildroot}/usr/lib/dracut/dracut.conf.d/00-gpu-unlock.conf
+
+%post
+/usr/sbin/depmod -a %{kver} || :
+
+%postun
+/usr/sbin/depmod -a %{kver} || :
 
 %files
 /usr/lib/modules/%{kver}/extra/gpu_unlock.ko
 /usr/lib/firmware/gpu-unlock
-/usr/lib/dracut/dracut.conf.d/gpu-unlock.conf
+/usr/lib/dracut/dracut.conf.d/00-gpu-unlock.conf
 ```
 
 Build it in a Fedora container of the same release, so the host needs no
@@ -127,6 +141,28 @@ Most Atomic images boot a prebuilt initramfs. Without `rpm-ostree initramfs
 --enable` the module is not in it, so it loads only after `nvidia` has bound
 the card, and then does nothing. All three changes go into one new
 deployment, so the previous deployment in the boot menu is the way back.
+
+If the system already tracks files via `rpm-ostree initramfs-etc --track`
+(for example an EDID override), `rpm-ostree initramfs --enable` refuses to run
+(`initramfs regeneration and /etc overlay not compatible; use dracut arg -I instead`).
+Untrack them first and include them through dracut instead:
+
+```sh
+sudo rpm-ostree initramfs-etc --untrack-all
+sudo rpm-ostree initramfs --enable --arg=-I --arg=/etc/path/to/file
+```
+
+Before rebooting, you can verify the pending deployment's initramfs contains
+`gpu_unlock.ko`, its firmware, and loads `gpu_unlock` before `nvidia`:
+
+```sh
+C=$(rpm-ostree status --json | python3 -c 'import json,sys;print(json.load(sys.stdin)["deployments"][0]["checksum"])')
+sudo ostree --repo=/ostree/repo cat "$C" "/usr/lib/modules/$(uname -r)/initramfs.img" > /tmp/check-initramfs.img
+lsinitrd /tmp/check-initramfs.img | grep -E 'gpu_unlock|gpu-unlock|rd\.driver\.pre'
+rm -f /tmp/check-initramfs.img
+```
+
+In `rd.driver.pre`, `gpu_unlock` must appear before `nvidia`.
 
 ## 5. Check
 
