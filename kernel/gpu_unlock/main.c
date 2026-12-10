@@ -53,11 +53,14 @@ static void unlock_one(void *data, async_cookie_t cookie)
 	pci_dev_lock(pdev);
 	ret = pdev->driver ? -EBUSY : gpu_unlock_610_unlock(&card->device, &shared, false);
 	pci_dev_unlock(pdev);
-	if (ret)
+	/* A warm reboot keeps the card powered and the selectors unlocked. */
+	if (ret == -EALREADY)
+		pci_info(pdev, "gpu_unlock: already unlocked, card kept power\n");
+	else if (ret)
 		pci_err(pdev, "gpu_unlock: unlock failed (%d)\n", ret);
 	else
 		pci_info(pdev, "gpu_unlock: unlocked\n");
-	card->unlocked = !ret;
+	card->unlocked = !ret || ret == -EALREADY;
 }
 
 /* After resume, before nvidia resumes the card it suspended. Losing power in
