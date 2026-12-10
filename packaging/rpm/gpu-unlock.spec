@@ -62,9 +62,13 @@ make DESTDIR=%{buildroot} ASSETS="$PWD/assets" \
 %{_prefix}/lib/dracut/dracut.conf.d/gpu-unlock.conf
 %{_prefix}/lib/dracut/modules.d/91gpu-unlock-overrides
 %{_prefix}/lib/gpu-unlock
+%{_prefix}/lib/udev/rules.d/99-gpu-unlock-passthrough.rules
 %{_prefix}/lib/modprobe.d/gpu-unlock.conf
+%{_prefix}/lib/modprobe.d/gpu-unlock-vfio.conf
 %{_prefix}/lib/systemd/system/gpu-unlock-overrides.service
 %{_prefix}/lib/systemd/system/sysinit.target.wants/gpu-unlock-overrides.service
+%{_prefix}/lib/systemd/system/gpu-unlock-passthrough.service
+%{_prefix}/lib/systemd/system/multi-user.target.wants/gpu-unlock-passthrough.service
 %{_prefix}/lib/firmware/nvidia/gu
 
 %files firmware

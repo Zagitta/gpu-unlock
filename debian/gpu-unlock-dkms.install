@@ -3,6 +3,8 @@ usr/share/initramfs-tools
 usr/lib/dracut
 usr/share/doc/gpu-unlock
 usr/lib/gpu-unlock
+usr/lib/udev/rules.d/99-gpu-unlock-passthrough.rules
 usr/lib/modprobe.d/gpu-unlock.conf
+usr/lib/modprobe.d/gpu-unlock-vfio.conf
 usr/lib/systemd
 usr/lib/firmware/nvidia/gu

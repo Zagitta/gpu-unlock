@@ -28,7 +28,7 @@ RPMDIR  := $(abspath $(DISTDIR))/rpm
 DEBS    := $(foreach p,dkms firmware,$(DEBDIR)/gpu-unlock-$(p)_$(VERSION)_all.deb)
 
 .PHONY: all dist inputs firmware assets install-dkms install-firmware \
-        install-overrides \
+        install-overrides install-passthrough \
         install-mkinitcpio install-initramfs-tools install-dracut \
         install-licenses arch deb rpm install install-arch install-deb install-rpm \
         test-module test-packages
@@ -60,11 +60,24 @@ assets: inputs
 	$(MAKE) firmware
 
 # The module source and early boot helpers.
-install-dkms: install-overrides
+install-dkms: install-overrides install-passthrough
 	grep -qx 'PACKAGE_VERSION="$(VERSION)"' kernel/gpu_unlock/dkms.conf
 	grep -q 'MODULE_VERSION("$(VERSION)")' kernel/gpu_unlock/main.c
 	install -Dm644 -t $(DESTDIR)$(DKMSDIR) $(MODULE_FILES)
 	install -Dm644 README.md $(DESTDIR)/usr/share/doc/gpu-unlock/README.md
+
+# VM passthrough support: the bus-reset block and the GSP boot-state
+# restore are sysfs attributes of the gpu_unlock module; the boot
+# service arms the cards; the udev rule restores the GSP boot state
+# whenever one binds to vfio-pci.
+install-passthrough:
+	install -Dm755 packaging/passthrough/passthrough-arm $(DESTDIR)/usr/lib/gpu-unlock/passthrough-arm
+	install -Dm755 packaging/passthrough/passthrough $(DESTDIR)/usr/lib/gpu-unlock/passthrough
+	install -Dm644 packaging/passthrough/99-gpu-unlock-passthrough.rules $(DESTDIR)/usr/lib/udev/rules.d/99-gpu-unlock-passthrough.rules
+	install -Dm644 packaging/passthrough/gpu-unlock-passthrough.service $(DESTDIR)/usr/lib/systemd/system/gpu-unlock-passthrough.service
+	install -d $(DESTDIR)/usr/lib/systemd/system/multi-user.target.wants
+	ln -sfn ../gpu-unlock-passthrough.service $(DESTDIR)/usr/lib/systemd/system/multi-user.target.wants/gpu-unlock-passthrough.service
+	install -Dm644 packaging/passthrough/vfio-pci.conf $(DESTDIR)/usr/lib/modprobe.d/gpu-unlock-vfio.conf
 
 install-overrides:
 	install -Dm755 packaging/boot/prepare-overrides $(DESTDIR)/usr/lib/gpu-unlock/prepare-overrides

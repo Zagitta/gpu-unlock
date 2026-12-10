@@ -26,6 +26,7 @@
 #include "vram.h"
 #include "hbm.h"
 #include "overrides.h"
+#include "passthrough.h"
 
 static bool resume = true;
 module_param(resume, bool, 0644);
@@ -149,6 +150,42 @@ static int prepare_cards(bool for_resume)
 	return error;
 }
 
+/* The passthrough restore path reloads this module while the healthy cards
+ * stay bound to nvidia. The boot unlock refuses an initialised card, and
+ * dropping it would cost that card resume re-unlock, the HBM governor and
+ * passthrough arming until the next reboot. A card nvidia has bound was
+ * unlocked by an earlier gpu_unlock load, so detect the retained unlock by
+ * the speed selectors - the same test the runtime resume path uses - and
+ * keep such cards tracked. Families without selectors (the A100 host-access
+ * recipe) cannot be detected this way and are dropped as before. */
+static bool bound_unlock_retained(struct card *card)
+{
+	const struct gu_family *family = card->device.recipe->family;
+	struct pci_dev *pdev = card->device.pdev;
+	resource_size_t len;
+	void __iomem *bar;
+	u32 ss0, ss1;
+	bool retained = false;
+
+	if (!family->selectors.count || !family->feat)
+		return false;
+	if (!pdev->driver || strcmp(pdev->driver->name, "nvidia"))
+		return false;
+
+	pci_dev_lock(pdev);
+	len = pci_resource_len(pdev, 0);
+	if (pdev->current_state == PCI_D0 &&
+	    len >= family->feat->ss1 + 4 && len >= family->feat->ss0 + 4 &&
+	    (bar = pci_iomap(pdev, 0, 0))) {
+		ss0 = readl(bar + family->feat->ss0);
+		ss1 = readl(bar + family->feat->ss1);
+		retained = ss0 == GU_SS0_UNLOCK && ss1 == GU_SS1_UNLOCK;
+		pci_iounmap(pdev, bar);
+	}
+	pci_dev_unlock(pdev);
+	return retained;
+}
+
 /* At boot the NVIDIA module cannot load until every card has finished. */
 static void unlock_cards(void)
 {
@@ -162,6 +199,14 @@ static void unlock_cards(void)
 			async_schedule_domain(unlock_one, card, &unlock_domain);
 	}
 	async_synchronize_full_domain(&unlock_domain);
+	/* Decide what is retained before the runtime-cache choice below sees it. */
+	list_for_each_entry(card, &cards, node) {
+		if (card->unlocked || !bound_unlock_retained(card))
+			continue;
+		card->unlocked = true;
+		pci_info(card->device.pdev,
+			 "gpu_unlock: already unlocked by an earlier load, kept tracked\n");
+	}
 	list_for_each_entry(card, &cards, node)
 		if (card->unlocked && (card->options.enabled & GU_OPT_RUNTIME_RESUME))
 			keep_runtime = true;
@@ -473,6 +518,71 @@ static int activate_cards(void)
 	return 0;
 }
 
+/* VM passthrough, see passthrough.c. Write "all" or a PCI address. Only
+ * the cards gpu_unlock unlocked this boot are held or restored; any
+ * other address is -ENODEV. no_bus_reset also reads back the held cards.
+ */
+static ssize_t no_bus_reset_show(struct kobject *kobj, struct kobj_attribute *attr,
+				 char *buf)
+{
+	return gu_pt_held_show(buf, PAGE_SIZE);
+}
+
+static ssize_t no_bus_reset_store(struct kobject *kobj, struct kobj_attribute *attr,
+				  const char *buf, size_t count)
+{
+	bool all = sysfs_streq(buf, "all");
+	struct card *card;
+	int ret, error = 0, found = 0;
+
+	list_for_each_entry(card, &cards, node) {
+		if (!all && !sysfs_streq(buf, pci_name(card->device.pdev)))
+			continue;
+		found = 1;
+		ret = gu_pt_hold(card->device.pdev);
+		if (ret && !error)
+			error = ret;
+	}
+	return !found ? -ENODEV : error ? error : count;
+}
+
+static ssize_t gsp_boot_reset_store(struct kobject *kobj, struct kobj_attribute *attr,
+				    const char *buf, size_t count)
+{
+	bool all = sysfs_streq(buf, "all");
+	struct card *card;
+	int ret, error = 0, found = 0;
+
+	list_for_each_entry(card, &cards, node) {
+		if (!all && !sysfs_streq(buf, pci_name(card->device.pdev)))
+			continue;
+		found = 1;
+		ret = gu_pt_gsp_boot_reset(card->device.pdev);
+		if (ret && !error)
+			error = ret;
+	}
+	return !found ? -ENODEV : error ? error : count;
+}
+
+static struct kobj_attribute no_bus_reset_attr =
+	__ATTR(no_bus_reset, 0644, no_bus_reset_show, no_bus_reset_store);
+static struct kobj_attribute gsp_boot_reset_attr = __ATTR_WO(gsp_boot_reset);
+static bool passthrough_published;
+
+static void publish_passthrough(void)
+{
+	if (sysfs_create_file(&THIS_MODULE->mkobj.kobj, &no_bus_reset_attr.attr)) {
+		pr_err("gpu_unlock: passthrough not published\n");
+		return;
+	}
+	if (sysfs_create_file(&THIS_MODULE->mkobj.kobj, &gsp_boot_reset_attr.attr)) {
+		sysfs_remove_file(&THIS_MODULE->mkobj.kobj, &no_bus_reset_attr.attr);
+		pr_err("gpu_unlock: passthrough not published\n");
+		return;
+	}
+	passthrough_published = true;
+}
+
 static void gpu_unlock_cleanup(void)
 {
 	struct card *card, *next;
@@ -480,6 +590,11 @@ static void gpu_unlock_cleanup(void)
 	WRITE_ONCE(pm_suspending, true);
 	gu_vram_remove();
 	gu_overrides_remove();
+	if (passthrough_published) {
+		sysfs_remove_file(&THIS_MODULE->mkobj.kobj, &gsp_boot_reset_attr.attr);
+		sysfs_remove_file(&THIS_MODULE->mkobj.kobj, &no_bus_reset_attr.attr);
+	}
+	gu_pt_release();
 	if (relink_published)
 		sysfs_remove_file(&THIS_MODULE->mkobj.kobj, &relink_attr.attr);
 	if (pm_registered)
@@ -521,10 +636,12 @@ static int __init gpu_unlock_init(void)
 		ret = collect_cards();
 	if (!ret)
 		ret = activate_cards();
-	if (!ret)
+	if (!ret) {
 		gu_vram_publish();
-	else
+		publish_passthrough();
+	} else {
 		gpu_unlock_cleanup();
+	}
 	gu_sleep_unlock(flags);
 	return ret;
 }

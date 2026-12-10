@@ -60,6 +60,10 @@ if [ -d /sys/module/nvidia ] ; then
 else
   /usr/lib/gpu-unlock/prepare-overrides
 fi
+
+# Arm the cards for VM passthrough (no systemd here, so the boot plugin
+# runs the arm helper the systemd distros get from their service).
+/usr/lib/gpu-unlock/passthrough-arm || true
 </INLINE>
 </FILE>
 
