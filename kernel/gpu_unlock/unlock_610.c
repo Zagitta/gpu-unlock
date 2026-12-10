@@ -955,9 +955,10 @@ static int unlock_transaction_gfw(struct unlock_transaction_work *work)
 			dev_info(&work->pdev->dev,
 				 "gpu_unlock: stage=gfw plm=%#x ss0=%#x ss1=%#x wpr2_hi=%#x\n",
 				 plm, ss0, ss1, wpr_hi);
-			/* An open PLM means the card was already unlocked or not cold. */
+			/* An open PLM means the card was already unlocked or not cold.
+			 * Not a failure: skip the diagnostic snapshot like the resume path. */
 			if (plm == ~0u)
-				return GU_RESULT(-EALREADY);
+				return -EALREADY;
 			/* WPR2 is down from power-on until FWSEC-FRTS runs. An enabled
 			 * WPR2 means a driver has already used the card this power
 			 * cycle; starting FWSEC and Booter again from here is untested.
