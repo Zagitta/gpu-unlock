@@ -24,7 +24,7 @@ to redo when NVIDIA releases a new driver.
 ## New in 3.0.0
 
 Full-speed tensors were the start. **3.0.0 adds PCIe P2P, ECC, memory monitoring**  
-**and power management**, and brings the CMP 170HX into the fold.
+**power management and VM passthrough**, and brings the CMP 170HX into the fold.
 
 | Feature                     | What's new since 2.0                                                                                                                                                                                                                                                                                  |
 | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -33,6 +33,7 @@ Full-speed tensors were the start. **3.0.0 adds PCIe P2P, ECC, memory monitoring
 | **ECC support**             | ECC for those who want it on Ampere and Ada GPUs. Eats valuable VRAM + bandwidth on GDDR based GPUs, free on CMP. Enabling/disabling managed via `nvidia-smi` exactly as on professional cards. Requires inforom patching before it becomes available. **PSA: Untested on anything except 3090+CMP** |
 | **VRAM temperatures**       | GDDR chip and HBM stack temperatures, plus the hottest reading, exposed through standard Linux hwmon. Enabled by default, even on supported cards you haven't selected for unlocking.                                                                                                                 |
 | **HBM power management**    | From 40w to ~23w idle for CMP 170HX/A100.An activity-based governor lowers the HBM clock while idle and restores it under load. Boot-generated P8 overrides also enable lower idle core clocks.                                                                                                      |
+| **VM passthrough** | Unlocked cards can be passed through to VMs. A boot service arms the cards so the hypervisor attaches them without a reset, which would wipe the unlock, and a udev rule restores the GSP boot state when a card binds to vfio-pci, so the guest driver initializes. |
 
 
 
@@ -184,6 +185,8 @@ A: I don't run windows and don't plan to maintain it but [https://github.com/imp
 There are windows installer's floating around but I would recommend being ++**very**++ careful with those.
 - Q: What about Blackwell (RTX 50)?  
 A: Not supported and unlikely to happen.    
+- Q: Can I pass an unlocked card to a VM?  
+A: Yes. See [VM passthrough](#vm-passthrough): the card is attached to the guest without a reset, so it keeps the unlock and runs at full memory and speed.
 - Q: Why did Nvidia handicap my GPU?  
 A: Market segmentation, they want businesses to purchase the professional cards without these limitations at significantly higher prices.
 - Q: Does this hurt my GPU?  
@@ -308,6 +311,45 @@ before trying again.
 The kernel module and local packaging are GPL-2.0-only. The generated buffer
 derives from the pinned CMP reference; NVIDIA firmware remains under its own
 terms. See `firmware/NOTICE.md` and `licenses/` for attribution and notices.
+
+## VM passthrough
+
+An unlocked card can be passed through to a VM and runs at full memory and
+full speed inside the guest. Two things normally get in the way: the
+hypervisor resets the card when it attaches it, which wipes the unlock, and
+the GSP boot state the host leaves behind makes the guest's driver fail.
+Passthrough support removes both.
+
+The `gpu-unlock-passthrough` service arms every card `gpu_unlock` unlocked
+at every boot: persistence mode off, `reset_method` emptied,
+`disable_idle_d3` for vfio-pci, and the secondary bus reset blocked through
+the module. It orders itself before libvirtd, so an autostart VM cannot
+bind the card first. With the FLR and PM reset attempts gone and the bus
+reset blocked, every reset QEMU makes on attach fails and the card is
+attached without resetting. When a card binds to vfio-pci, a udev rule
+puts its GSP boot-time registers back to their power-on state, so the
+guest's driver initializes. A VM started by libvirt or Proxmox needs
+nothing else.
+
+The `passthrough` command at `/usr/lib/gpu-unlock/passthrough` covers the
+manual cases:
+
+```
+passthrough status [<pci-address>...]   # per-card state
+passthrough prepare <pci-address>...    # arm a card by hand
+passthrough restore <pci-address>...    # recover a card a VM left broken
+```
+
+`restore` is the recovery for a VM killed instead of shut down: that leaves
+the ACR version stamp write protected and the host driver failing to
+initialize the card. `restore` allows a reset, FLRs the card, which clears
+the stamp, re-runs the unlock and re-arms it. A VM shut down cleanly needs
+nothing: the guest's driver teardown clears the stamp and the card comes
+back to the host armed.
+
+Passthrough applies to the cards in `gpu_unlock.targets` (see [Boot flow
+and opt-in](#boot-flow-and-opt-in)). The GSP boot-state restore is
+family-independent by design.
 
 # Support me
 
