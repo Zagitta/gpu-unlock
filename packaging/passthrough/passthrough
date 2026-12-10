@@ -1,0 +1,300 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+# passthrough: manage VM passthrough of the cards gpu-unlock has unlocked.
+#
+# The gpu-unlock-passthrough service arms the cards at every boot and a
+# udev rule restores the GSP boot registers whenever one binds to
+# vfio-pci, so assigning a GPU to a VM in Proxmox or libvirt needs no
+# command here at all. This tool is for the cases that are not automatic:
+#
+#   status   what state each armed card is in
+#   prepare  bind a card to vfio-pci right now, by hand, instead of
+#            letting the hypervisor do it at VM start
+#   restore  give a card back to the host driver. Needed after a VM was
+#            killed rather than shut down: that leaves the ACR version
+#            stamp set, the stamp is write protected once set, and the
+#            next VM would get no GPU. restore clears it, re-runs the
+#            unlock the reset wiped, and re-arms the card.
+#
+# Which cards are supported and unlocked is gpu_unlock's decision (its
+# recipe table, behind its sysfs attributes); this tool asks the module
+# and never repeats the list.
+set -euo pipefail
+
+LIB=/usr/lib/gpu-unlock
+ARM="${LIB}/passthrough-arm"
+PT=/sys/module/gpu_unlock
+NOBUSRESET="${PT}/no_bus_reset"
+GSPRESET="${PT}/gsp_boot_reset"
+
+info() { echo "==> $*"; }
+ok()   { echo "  + $*"; }
+warn() { echo "  ! $*" >&2; }
+die()  { echo "gpu-unlock-passthrough: $*" >&2; exit 1; }
+
+usage() {
+    cat <<'EOF'
+Usage: passthrough status  [<pci-address>...]
+       passthrough prepare <pci-address> [<pci-address>...]
+       passthrough restore <pci-address> [<pci-address>...]
+
+Installed as /usr/lib/gpu-unlock/passthrough. The gpu-unlock-passthrough
+service arms the cards at every boot and the udev rule restores the GSP
+boot registers whenever a card binds to vfio-pci, so a VM started by
+Proxmox or libvirt needs no command here.
+
+Addresses are full PCI addresses, e.g. 0000:04:00.0.
+EOF
+}
+
+nvidia_loaded() { grep -q '^nvidia ' /proc/modules; }
+
+require_module() {
+    [[ -x "${ARM}" ]] \
+        || die "passthrough helper missing from ${LIB}; install the gpu-unlock package first"
+    [[ -e "${NOBUSRESET}" && -e "${GSPRESET}" ]] \
+        || die "gpu_unlock is not loaded; boot with gpu_unlock.targets= on the kernel command line"
+}
+
+current_driver() {
+    local l
+    l="$(readlink "/sys/bus/pci/devices/$1/driver" 2>/dev/null || true)"
+    [[ -n "${l}" ]] && basename "${l}" || echo "none"
+}
+
+unlocked_mib() {
+    local bdf="$1" line
+    command -v nvidia-smi &>/dev/null || { echo "?"; return 0; }
+    # nvidia-smi zero-pads the PCI domain to eight digits, a BDF uses four.
+    # Compare the domain with its leading zeros stripped and the bus:dev.func
+    # part exactly, rather than regex-matching a BDF where "." is a wildcard.
+    line="$(nvidia-smi --query-gpu=pci.bus_id,memory.total --format=csv,noheader,nounits 2>/dev/null |
+        awk -F', ' -v b="${bdf}" '
+        {
+            id = tolower($1); want = tolower(b)
+            p = index(id, ":"); q = index(want, ":")
+            if (!p || !q) next
+            d1 = substr(id, 1, p - 1); r1 = substr(id, p)
+            d2 = substr(want, 1, q - 1); r2 = substr(want, q)
+            sub(/^0+/, "", d1); sub(/^0+/, "", d2)
+            if (d1 == d2 && r1 == r2) { print $2; exit }
+        }')"
+    [[ -n "${line}" ]] && echo "${line}" || echo "?"
+}
+
+do_status() {
+    local bdf armed
+    printf "  %-14s %-10s %-14s %s\n" "BDF" "DRIVER" "RESET_METHOD" "MEMORY"
+    for bdf in "$@"; do
+        printf "  %-14s %-10s %-14s %s MiB\n" "${bdf}" "$(current_driver "${bdf}")" \
+            "[$(cat "/sys/bus/pci/devices/${bdf}/reset_method" 2>/dev/null || echo '?')]" \
+            "$(unlocked_mib "${bdf}")"
+    done
+    if [[ -e "${NOBUSRESET}" ]]; then
+        armed="$(cat "${NOBUSRESET}")"
+        if [[ -n "${armed}" ]]; then
+            ok "bus reset blocked on $(grep -c . <<<"${armed}") card(s)"
+        else
+            info "gpu_unlock loaded, no card armed yet"
+        fi
+    else
+        info "gpu_unlock not loaded"
+    fi
+}
+
+do_prepare() {
+    local bdf armed
+    require_module
+
+    for bdf in "$@"; do
+        [[ -e "/sys/bus/pci/devices/${bdf}" ]] || die "no such PCI device: ${bdf}"
+    done
+
+    #
+    # Arming is what makes the handoff safe: persistence off so nothing holds the
+    # device, reset_method emptied and the bus reset blocked so nothing can reset
+    # the card. It is the same helper the boot service runs, so both paths behave
+    # identically.
+    #
+    info "Arming the cards"
+    "${ARM}" || die "arming failed"
+
+    armed="$(cat "${NOBUSRESET}")"
+    for bdf in "$@"; do
+        grep -qxF "${bdf}" <<<"${armed}" \
+            || die "${bdf} is not an unlocked gpu_unlock card (set gpu_unlock.targets= on the kernel command line, reboot, and try again)"
+        ok "${bdf}: armed"
+    done
+
+    info "Binding to vfio-pci"
+    modprobe vfio-pci disable_idle_d3=1 2>/dev/null || true
+    for bdf in "$@"; do
+        if [[ "$(current_driver "${bdf}")" != "vfio-pci" ]]; then
+            echo "${bdf}" > "/sys/bus/pci/devices/${bdf}/driver/unbind" 2>/dev/null || true
+            echo vfio-pci > "/sys/bus/pci/devices/${bdf}/driver_override"
+            echo "${bdf}" > /sys/bus/pci/drivers/vfio-pci/bind 2>/dev/null || true
+        fi
+        [[ "$(current_driver "${bdf}")" == "vfio-pci" ]] || die "${bdf}: vfio-pci bind failed"
+        ok "${bdf} -> vfio-pci"
+    done
+
+    #
+    # The udev rule restores the GSP boot state on bind by itself; doing it here
+    # too makes sure it is finished before reporting. Writing twice is harmless.
+    #
+    info "Restoring GSP boot-time state"
+    for bdf in "$@"; do
+        echo "${bdf}" > "${GSPRESET}" 2>/dev/null \
+            || warn "${bdf}: GSP state not fully clean (see dmesg)"
+    done
+
+    info "Done"
+    do_status "$@"
+    echo ""
+    echo "In the guest, install only a stock NVIDIA driver — nothing else."
+}
+
+# Re-run the boot unlock on the cards the reset just emptied. gpu_unlock only
+# unlocks unbound cards at load, so the module has to be (re)loaded while the
+# cards are free. A card nvidia has bound is not re-unlocked, but the module
+# keeps it tracked across the reload - resume re-unlock and the HBM governor
+# carry over - so restoring one card leaves the others undisturbed.
+reunlock() {
+    info "Re-running the unlock on the reset cards"
+    if ! modprobe gpu_unlock 2>/dev/null; then
+        warn "gpu_unlock did not load; the reset cards stay as the reset left them"
+        return 0
+    fi
+    ok "unlock re-run"
+}
+
+do_restore() {
+    local bdf drv err need_reset=0
+    local -a work=()
+    require_module
+
+    #
+    # A card the host driver is using and that answers is healthy - there is
+    # nothing to restore, and the reset path below would be unsafe on it.
+    # Everything else is work: released from a VM, or bound to nvidia but no
+    # longer answering, which is what a killed VM leaves behind.
+    #
+    info "Checking the cards"
+    for bdf in "$@"; do
+        [[ -e "/sys/bus/pci/devices/${bdf}" ]] || die "no such PCI device: ${bdf}"
+        drv="$(current_driver "${bdf}")"
+        if [[ "${drv}" == "nvidia" ]] && [[ "$(unlocked_mib "${bdf}")" != "?" ]]; then
+            ok "${bdf}: on the host driver and healthy, nothing to restore"
+            continue
+        fi
+        work+=("${bdf}")
+    done
+    if (( ${#work[@]} == 0 )); then
+        info "Nothing to restore"
+        return 0
+    fi
+
+    info "Restoring GSP boot-time state"
+    for bdf in "${work[@]}"; do
+        if ! err="$( { echo "${bdf}" > "${GSPRESET}"; } 2>&1 )"; then
+            case "${err}" in
+            *"Operation not permitted"*)
+                warn "${bdf}: ACR version stamp is stuck, this card needs a reset"
+                ;;
+            *"Input/output error"*)
+                warn "${bdf}: WPR2 would not take the clean state, recovering with a reset"
+                ;;
+            *"Device or resource busy"*)
+                warn "${bdf}: the host driver holds the card, recovering with a reset"
+                ;;
+            *)
+                warn "${bdf}: GSP restore failed: ${err}"
+                ;;
+            esac
+            need_reset=1
+        fi
+    done
+
+    #
+    # A stuck stamp was left behind by a VM that was killed rather than shut down.
+    # Nothing clears it except the Booter Unload the guest never ran, or a reset - so
+    # allow a reset here, which the arming otherwise blocks. Safe now: the guest is
+    # gone, so no GSP is running on the card. Unloading gpu_unlock clears the bus
+    # reset block with it.
+    #
+    if (( need_reset == 1 )); then
+        info "Allowing a reset so the stuck stamp can be cleared"
+        rmmod gpu_unlock 2>/dev/null || true
+        for bdf in "${work[@]}"; do
+            printf 'default' > "/sys/bus/pci/devices/${bdf}/reset_method" 2>/dev/null || true
+        done
+        ok "reset re-enabled"
+    fi
+
+    info "Releasing the cards"
+    for bdf in "${work[@]}"; do
+        echo > "/sys/bus/pci/devices/${bdf}/driver_override" 2>/dev/null || true
+        { echo "${bdf}" > "/sys/bus/pci/devices/${bdf}/driver/unbind"; } 2>/dev/null || true
+        ok "${bdf}: released"
+    done
+
+    if (( need_reset == 1 )); then
+        for bdf in "${work[@]}"; do
+            echo 1 > "/sys/bus/pci/devices/${bdf}/reset" 2>/dev/null || true
+        done
+        # Settle after the reset before reloading the module.
+        sleep 2
+        # The reset put every unlocked register back to stock; the cards are
+        # unbound now, so gpu_unlock can unlock them again when it loads.
+        reunlock
+    fi
+
+    info "Giving the cards back to the host driver"
+    if ! nvidia_loaded; then
+        modprobe nvidia 2>/dev/null || true
+    fi
+    for bdf in "${work[@]}"; do
+        echo "${bdf}" > /sys/bus/pci/drivers/nvidia/bind 2>/dev/null || true
+    done
+    # GSP init after bind takes a variable amount of time; wait for the cards
+    # to answer instead of sleeping a fixed amount.
+    local i ready b
+    for ((i = 0; i < 15; i++)); do
+        ready=1
+        for b in "${work[@]}"; do
+            [[ "$(unlocked_mib "${b}")" == "?" ]] && ready=0
+        done
+        (( ready == 1 )) && break
+        sleep 1
+    done
+
+    info "Re-arming for the next VM"
+    "${ARM}" || warn "re-arming failed"
+
+    info "Done"
+    do_status "$@"
+}
+
+[[ "${EUID}" -eq 0 ]] || die "Run as root: passthrough ..."
+[[ $# -ge 1 ]] || { usage; exit 1; }
+
+ACTION="$1"; shift
+case "${ACTION}" in
+    prepare|restore)
+        [[ $# -ge 1 ]] || { usage; exit 1; }
+        "do_${ACTION}" "$@"
+        ;;
+    status)
+        if [[ $# -eq 0 ]]; then
+            require_module
+            mapfile -t set_devs < <(cat "${NOBUSRESET}")
+            [[ ${#set_devs[@]} -gt 0 ]] \
+                || die "no card is armed; run prepare, or check gpu_unlock.targets= on the kernel command line"
+            do_status "${set_devs[@]}"
+        else
+            do_status "$@"
+        fi
+        ;;
+    -h|--help) usage ;;
+    *) usage; exit 1 ;;
+esac

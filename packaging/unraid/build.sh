@@ -56,7 +56,11 @@ share=$pkg/usr/local/share/gpu-unlock
 install -Dm644 "$ko" "$pkg/lib/modules/$krel/extra/gpu_unlock.ko"
 install -Dm755 packaging/boot/prepare-overrides "$pkg/usr/lib/gpu-unlock/prepare-overrides"
 install -Dm755 packaging/boot/apply-procfs-override "$pkg/usr/lib/gpu-unlock/apply-procfs-override"
+install -Dm755 packaging/passthrough/passthrough-arm "$pkg/usr/lib/gpu-unlock/passthrough-arm"
+install -Dm755 packaging/passthrough/passthrough "$pkg/usr/lib/gpu-unlock/passthrough"
 install -Dm644 packaging/boot/modprobe.conf "$pkg/usr/lib/modprobe.d/gpu-unlock.conf"
+install -Dm644 packaging/passthrough/vfio-pci.conf "$pkg/usr/lib/modprobe.d/gpu-unlock-vfio.conf"
+install -Dm644 packaging/passthrough/99-gpu-unlock-passthrough.rules "$pkg/usr/lib/udev/rules.d/99-gpu-unlock-passthrough.rules"
 mkdir -p "$pkg/lib/firmware/nvidia"
 ln -s /sys/kernel/gpu_unlock/overrides "$pkg/lib/firmware/nvidia/gu"
 install -Dm644 -t "$share" firmware/fetch_artifacts.py firmware/extract_gsp.py \

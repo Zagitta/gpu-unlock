@@ -1,0 +1,103 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Arm the cards for VM passthrough, at every boot from
+# gpu-unlock-passthrough.service and from the passthrough prepare command:
+#
+#   - persistence mode off per card, so a later unbind from nvidia cannot
+#     block behind nvidia-persistenced's open device (other GPUs keep
+#     their persistence);
+#   - reset_method emptied, so vfio_pci_reset's FLR and PM reset attempts
+#     fail and the card is never reset on attach;
+#   - vfio-pci's disable_idle_d3 turned on for the running module, so a
+#     bound card keeps BAR0 readable (the modprobe.d file covers the rest);
+#   - the bus level hot reset blocked through gpu_unlock's no_bus_reset
+#     attribute, which the per-device sysfs cannot reach.
+#
+# With all four in place the hypervisor's reset attempts all fail and it
+# attaches the card without resetting it, so the unlock survives into the
+# guest. The cards are the ones gpu_unlock unlocked this boot: its recipe
+# table decides what a supported card is, and nothing here repeats it.
+set -u
+
+PT=/sys/module/gpu_unlock
+
+log() { echo "gpu-unlock-passthrough: $*"; }
+
+if [ ! -e "${PT}/no_bus_reset" ]; then
+	log "gpu_unlock is not loaded, nothing to arm"
+	exit 0
+fi
+
+# "all" holds every card gpu_unlock unlocked this boot; that list is the
+# card set for everything below. A failed write means nothing matched
+# (gpu_unlock returns -ENODEV when no card is unlocked), so there is
+# nothing to arm and nothing to warn about. -ENOSPC (more cards than the
+# module holds) is the one failure that is a real problem.
+if ! err="$( { echo all > "${PT}/no_bus_reset"; } 2>&1 )"; then
+	case "${err}" in
+	*"No space left"*)
+		log "WARNING could not arm every card; see dmesg"
+		exit 1
+		;;
+	esac
+	log "no unlocked card to arm (set gpu_unlock.targets= to unlock cards at boot)"
+	exit 0
+fi
+BDFS=$(cat "${PT}/no_bus_reset")
+[ -n "${BDFS}" ] || { log "no unlocked card to arm"; exit 0; }
+
+# Best effort: without nvidia-smi there is nothing to turn off, and the
+# card stays usable either way. Match each GPU to its armed card with the
+# same normalised compare the passthrough command uses - strip the domain's
+# leading zeros and compare the rest exactly - rather than substring-matching
+# a zero-padded bus id.
+if command -v nvidia-smi >/dev/null 2>&1; then
+	bdfs_list=$(printf '%s' "${BDFS}" | tr '\n' ' ')
+	nvidia-smi --query-gpu=index,pci.bus_id --format=csv,noheader 2>/dev/null |
+	awk -F', ' -v bdfs="${bdfs_list}" '
+	BEGIN { n = split(bdfs, B, " ") }
+	{
+		id = tolower($2)
+		p = index(id, ":")
+		if (!p) next
+		d = substr(id, 1, p - 1)
+		r = substr(id, p)
+		sub(/^0+/, "", d)
+		for (i = 1; i <= n; i++) {
+			w = tolower(B[i])
+			q = index(w, ":")
+			if (!q) continue
+			dw = substr(w, 1, q - 1)
+			sub(/^0+/, "", dw)
+			if (dw == d && substr(w, q) == r) {
+				print $1, B[i]
+				break
+			}
+		}
+	}' |
+	while read -r idx bdf; do
+		[ -n "${idx}" ] || continue
+		if nvidia-smi -i "${idx}" -pm 0 >/dev/null 2>&1; then
+			log "${bdf}: persistence mode off"
+		fi
+	done
+fi
+
+for bdf in ${BDFS}; do
+	rm_file="/sys/bus/pci/devices/${bdf}/reset_method"
+	[ -w "${rm_file}" ] || continue
+	printf ' ' > "${rm_file}" 2>/dev/null || continue
+	if [ -z "$(cat "${rm_file}")" ]; then
+		log "${bdf}: reset_method cleared"
+	else
+		log "${bdf}: WARNING could not clear reset_method"
+	fi
+done
+
+d3=/sys/module/vfio_pci/parameters/disable_idle_d3
+if [ -w "${d3}" ] && [ "$(cat "${d3}")" != "Y" ]; then
+	echo 1 > "${d3}" 2>/dev/null &&
+		log "vfio-pci disable_idle_d3 turned on for the running module"
+fi
+
+log "bus reset blocked: $(printf '%s' "${BDFS}" | tr '\n' ' ')"

@@ -60,6 +60,8 @@ kernel/gpu_unlock/memory.c
 kernel/gpu_unlock/memory.h
 kernel/gpu_unlock/overrides.c
 kernel/gpu_unlock/overrides.h
+kernel/gpu_unlock/passthrough.c
+kernel/gpu_unlock/passthrough.h
 kernel/gpu_unlock/payload.c
 kernel/gpu_unlock/payload.h
 kernel/gpu_unlock/pcie.c
@@ -97,6 +99,11 @@ packaging/boot/overrides.initramfs-tools
 packaging/boot/overrides.mkinitcpio
 packaging/boot/overrides.service
 packaging/boot/prepare-overrides
+packaging/passthrough/99-gpu-unlock-passthrough.rules
+packaging/passthrough/gpu-unlock-passthrough.service
+packaging/passthrough/passthrough
+packaging/passthrough/passthrough-arm
+packaging/passthrough/vfio-pci.conf
 packaging/rpm/gpu-unlock.rpmlintrc
 packaging/rpm/gpu-unlock.spec
 packaging/snapshot.sh

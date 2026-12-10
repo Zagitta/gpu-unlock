@@ -79,6 +79,9 @@
 #define GU_GFW_FB_SIZE_PLM_OFFSET     0x00118390u
 #define GU_MEMORY_RANGE_MIRROR_OFFSET 0x001180f0u
 #define GU_MEMORY_RANGE_MIRROR_PLM_OFFSET 0x001180b0u
+/* NV_PGC6_BSI_SECURE_SCRATCH_14: the Booter Load stamps the ACR version
+ * here; 0 is the power on state. Same offset on every supported family. */
+#define GU_BSI_SECURE_SCRATCH_14_OFFSET 0x001180f8u
 #define GU_VGA_WORKSPACE_BASE_OFFSET  0x00625f04u
 #define GU_MMU_LOCK_CFG_PLM_OFFSET    0x001fa7c8u
 #define GU_MMU_LOCK_ADDR_LO_OFFSET    0x001fa82cu

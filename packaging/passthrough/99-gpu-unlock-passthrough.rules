@@ -1,0 +1,7 @@
+# gpu-unlock: when a card gpu_unlock has unlocked is handed to vfio-pci,
+# put its GSP boot-time registers back so a guest can still boot GSP.
+# The card is never reset, so the unlock survives. gpu_unlock decides
+# which cards those are (its recipe table, behind the sysfs attribute);
+# a card it did not unlock makes the write fail, which the journal
+# records.
+ACTION=="bind", SUBSYSTEM=="pci", DRIVER=="vfio-pci", ATTR{vendor}=="0x10de", RUN+="/bin/sh -c 'echo %k > /sys/module/gpu_unlock/gsp_boot_reset'"

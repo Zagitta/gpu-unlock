@@ -1,0 +1,15 @@
+[Unit]
+Description=gpu-unlock: arm supported cards for VM passthrough
+After=nvidia-persistenced.service
+Wants=nvidia-persistenced.service
+# An autostart VM must not bind the card before it is armed; the units may
+# not be installed, which is fine.
+Before=libvirtd.service virtqemud.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/gpu-unlock/passthrough-arm
+
+[Install]
+WantedBy=multi-user.target
