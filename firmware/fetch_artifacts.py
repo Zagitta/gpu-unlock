@@ -17,13 +17,13 @@ INPUTS = (
         "filename": "NVIDIA-kernel-module-source-610.43.03.tar.xz",
         "url": "https://download.nvidia.com/XFree86/NVIDIA-kernel-module-source/"
                "NVIDIA-kernel-module-source-610.43.03.tar.xz",
-        "sha256": None,
+        "sha256": "7e118923c7a23edc36114d63273a46e3e04e9af98695a42203e7ac2dfe9fc1dc",
     },
     {
         "filename": "NVIDIA-Linux-x86_64-610.43.03-no-compat32.run",
         "url": "https://download.nvidia.com/XFree86/Linux-x86_64/610.43.03/"
                "NVIDIA-Linux-x86_64-610.43.03-no-compat32.run",
-        "sha256": None,
+        "sha256": "e084451db730a6df29d3d74f655749c4d236e3c945f7d94b5205e84318fe2f90",
     },
 )
 
