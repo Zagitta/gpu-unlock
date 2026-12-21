@@ -26,6 +26,7 @@ arch)
 esac
 sh tests/pm/runtime.sh
 sh tests/pcie/bar1.sh
+sh tests/pcie/relink.sh
 sh tests/vbios/power.sh
 sh tests/vbios/overrides.sh
 # The same headers can show up under more than one of these paths.

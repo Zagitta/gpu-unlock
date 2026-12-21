@@ -253,6 +253,15 @@ static int relink_one(struct card *card)
 	if (pdev->driver && !strcmp(pdev->driver->name, "nvidia") &&
 	    pdev->current_state == PCI_D0 && (command & PCI_COMMAND_MEMORY) &&
 	    (bar = pci_iomap(pdev, 0, 0))) {
+		/* A faulty or hostile device can present a BAR0 shorter than the
+		 * WPR2 window; keep the read inside the mapping, as read_bar()
+		 * does for the unlock transaction. */
+		if (pci_resource_len(pdev, 0) < GU_WPR2_ADDR_HI_OFFSET + 4) {
+			ret = -EINVAL;
+			pci_err(pdev, "gpu_unlock: BAR0 too small for relink\n");
+			pci_iounmap(pdev, bar);
+			goto out;
+		}
 		/* Binding persists during suspend. Wait for the driver to publish
 		 * its protected firmware region again before touching link policy. */
 		wpr_hi = readl(bar + GU_WPR2_ADDR_HI_OFFSET);
