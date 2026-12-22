@@ -67,6 +67,51 @@ static const struct gu_payload ga102_v67 = GU_PAYLOAD_V67("ga102-v67");
  * GA102 V67 body until one is. Replace the descriptor when it lands. */
 static const struct gu_payload ga100_v67 = GU_PAYLOAD_V67("ga100-v67");
 
+/* A10G (datacenter GA102) single-launch finalize terminal. The stock ga102_words
+ * terminal exits at 0x81ee after a partial cleanup (r0=3 -> 0xd52), leaving ACR
+ * mutex 3 held and MAILBOX0 at the input WPR-meta pointer. On GeForce a second
+ * Booter Unload launch can finalize that, but a second SEC2 HS launch never HALTs
+ * on GA102, so the chain must finalize itself in the one launch.
+ *
+ * This terminal mirrors the Booter's own main success path (0x847d publish ->
+ * 0x8487 teardown). Frame 6 pops r0=0 and returns into 0x84c8 (r10 = r0 = 0),
+ * then 0x1d87 publishes MAILBOX0 = I[0x1000] = 0 via csb_write 0x8592, then
+ * 0x8135 runs the FULL secure_teardown: csecret release + 0x10100/0xf100
+ * handshakes (ACR mutex 3 release) + DMEM zero + exit. The write frames are
+ * identical to ga102_words; only the terminal differs and it fits the same DMEM
+ * budget (0xf9e4/0xf9f4 become fill). Completion is _ZERO so the host gates
+ * MAILBOX0==0. Used by ga10x_clean (A10G 0x2237) only. */
+static const struct gu_payload_word ga102_clean_words[] = {
+	{ 0x1100, 0x00000007 },
+	{ 0xf93c, 0x00006140 },	/* 0x686 pop: r3 canary pointer, write 1 */
+	{ 0xf950, 0x00001110 },	/* write 1: r0=address, r1=value */
+	{ 0xf954, 0x00006140 },	/* frame 1: r3 for write 2 */
+	{ 0xf968, 0x00001110 },	/* frame 1: ret -> write 2 */
+	{ 0xf96c, 0x00006140 },	/* frame 2: r3 for write 3 */
+	{ 0xf980, 0x00001110 },	/* frame 2: ret -> write 3 */
+	{ 0xf984, 0x00006140 },	/* frame 3: r3 for write 4 */
+	{ 0xf998, 0x00001110 },	/* frame 3: ret -> write 4 */
+	{ 0xf99c, 0x00006140 },	/* frame 4: r3 for write 5 */
+	{ 0xf9b0, 0x00001110 },	/* frame 4: ret -> write 5 */
+	{ 0xf9b4, 0x00006140 },	/* frame 5: r3 for write 6 */
+	{ 0xf9c8, 0x00001110 },	/* frame 5: ret -> write 6 */
+	{ 0xf9cc, 0x00006140 },	/* frame 6: r3 canary */
+	{ 0xf9d8, 0x00000000 },	/* frame 6: r0 = 0, the clean MAILBOX0 value */
+	{ 0xf9e0, 0x000084c8 },	/* frame 6: ret -> r10 = r0 = 0 */
+	{ 0xf9ec, 0x00001d87 },	/* 0x84c8 ret -> publish MAILBOX0 = I[0x1000] = 0 */
+	{ 0xf9f0, 0x00008135 },	/* 0x1d87 ret -> full secure_teardown + exit */
+};
+static const struct gu_payload ga102_clean_v67 = {
+	.name = "ga102-clean-v67",
+	.size = 0xfa00,
+	.fill = 0x0000019c,
+	.slots = ga102_slots,
+	.writes = sizeof(ga102_slots) / sizeof(ga102_slots[0]),
+	.words = ga102_clean_words,
+	.word_count = sizeof(ga102_clean_words) / sizeof(ga102_clean_words[0]),
+	.completion = GU_PAYLOAD_HALT_RESET_PLM_ZERO,
+};
+
 /* AD102 port of Petri Krohn's GA102 six-write chain. The two signed Booters
  * are the same code with functions moved, so the GA102 gadgets map one-for-one
  * through the fwmap: the signature epilogue 0x686 -> 0x1e02, the write entry
@@ -202,6 +247,16 @@ static const struct gu_reg_write ga10x_plm[] = {
 	{ GU_FEAT_PLM_OFFSET,    	0xffffffff },
 };
 
+/* A10G PMU-RM handoff: open FEAT_PLM only, to 0xffffffff. That mask survives the
+ * FLR, so the host can re-apply the wiped selectors after reset. WPR_CFG_PLM is
+ * left at its power-on value so the FSP FRTS reservation in WPR2 is untouched;
+ * PMU-RM boots through FSP with FRTS in WPR2 (kern_pmu.c). The FLR resets WPR2 and
+ * FSP re-establishes it, so no host WPR2 teardown or FRTS restore is needed. FEAT
+ * stays open until power-off, the same trade-off as main's ga10x PLM route. */
+static const struct gu_reg_write ga10x_pmu_plm[] = {
+	{ GU_FEAT_PLM_OFFSET,		0xffffffff },
+};
+
 /* cmpunlocker 2d10f891, sec2-postbl-plm-ss-cfg.patch, plmTable.
  * Order and WPR_CFG's source-control bits are significant. No geometry,
  * link retraining, ECC or GPC/TPC configuration is performed in Stage 1.
@@ -247,6 +302,23 @@ static const struct gu_booter sec2_ga102 = {
 	.file = GU_FW_BOOTER_GA102,
 	.launch = GU_SEC2_HS,
 	.payload = &ga102_v67,
+	.expect = {
+		.image_size = 60416,
+		.num_sigs = 2,
+		.sig_bytes = 768,
+		.os_data_off = 35328,
+		.os_data_size = 25088,
+		.app_code_size = 35072,
+		.patch_loc = 35344,
+		.ucode_id = 3,
+	},
+};
+/* Same GA102 Booter image with the single-launch finalize terminal, for the
+ * A10G PMU-RM handoff. One HS launch only; a second never HALTs on GA102. */
+static const struct gu_booter sec2_ga102_clean = {
+	.file = GU_FW_BOOTER_GA102,
+	.launch = GU_SEC2_HS,
+	.payload = &ga102_clean_v67,
 	.expect = {
 		.image_size = 60416,
 		.num_sigs = 2,
@@ -342,6 +414,27 @@ static const struct gu_family ga10x = {
 	.feat_ss0 = GU_FEAT_SS0_OFFSET,
 	.feat_ss1 = GU_FEAT_SS1_OFFSET,
 };
+/* A10G datacenter GA102 (0x2237). Boots legacy PMU-RM (per-device
+ * EnableGpuFirmware=0) to avoid GSP's second SEC2 Booter load, which never HALTs
+ * on GA102. Single-launch finalize terminal, FEAT-only PLM, regular FLR to reset
+ * the chip clean for VBIOS POST, then host re-applies SS0/SS1 after the GFW wipes
+ * them on reset exit (issue #410). The privileged launch opens FEAT PLM to
+ * 0xffffffff and that mask survives the FLR, so the post-FLR host selector writes
+ * are permitted; WPR_CFG stays at power-on. FEAT remains open until power-off, as
+ * main's ga10x PLM route does. Requires NVreg_RegistryDwordsPerDevice on the host. */
+static const struct gu_family ga10x_clean = {
+	.name = "GA102 datacenter (A10G) PMU-RM",
+	.privileged = GU_WRITE_TABLE(ga10x_pmu_plm),
+	.host = GU_WRITE_TABLE(selectors),
+	.fw = &ga10x_fw,
+	.booter = &sec2_ga102_clean,
+	.loader = NULL,
+	.fwsec_version = 3,
+	.feat_plm = GU_FEAT_PLM_OFFSET,
+	.feat_ss0 = GU_FEAT_SS0_OFFSET,
+	.feat_ss1 = GU_FEAT_SS1_OFFSET,
+	.pmu_rm = true,
+};
 static const struct gu_family ad10x = {
 	.name = "AD102/AD103/AD104/AD106/AD107",
 	.privileged = GU_WRITE_TABLE(ad102_plm),
@@ -417,6 +510,9 @@ static const struct gu_card cards[] = {
 	GA102(0x2200), GA102(0x2203), GA102(0x2204), GA102(0x2205),
 	GA102(0x2206), GA102(0x2207), GA102(0x2208), GA102(0x220a),
 	GA102(0x220d), GA102(0x2216), GA102(0x222b), GA102(0x222f),
+
+	/* A10G datacenter GA102: PMU-RM + FLR handoff (needs per-device GSP disable) */
+	{ 0x2237, 0x172, &ga10x_clean },
 
 	GA103(0x2414),
 

@@ -62,6 +62,15 @@ struct gu_family {
 	u8 fwsec_version;
 	u32 feat_plm, feat_ss0, feat_ss1;
 	bool turing_layout; /* VBIOS FB-range register and no MMU lock */
+	/* Datacenter GA102 (A10G) legacy PMU-RM handoff. The card is booted with
+	 * GSP-RM disabled per device (NVreg_EnableGpuFirmware=0), so the driver
+	 * runs PMU-RM and never fires GSP's second SEC2 Booter load (a second HS
+	 * launch never HALTs on GA102). The unlock takes the regular FLR path to
+	 * reset the chip clean for VBIOS POST, then re-applies SS0/SS1 from the
+	 * host after reset, because the A10G GFW wipes them on FLR exit. pmu_rm
+	 * skips the host FRTS restore (FSP re-establishes FRTS in WPR2 at PMU-RM
+	 * boot) and relaxes the post-FLR WPR2_HI gate. */
+	bool pmu_rm;
 };
 struct gu_card {
 	u16 device;

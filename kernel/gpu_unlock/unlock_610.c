@@ -1340,7 +1340,10 @@ static int run_privileged_writes(struct unlock_transaction_work *work,
 			return table_failure(work, "readback-exhausted",
 					     &table->entries[i + count - 1], after, -EIO);
 	}
-	ret = restore_frts(work);
+	/* PMU-RM (A10G) skips the host FRTS restore: the FLR resets the FRTS carve
+	 * and FSP re-establishes FRTS in WPR2 at PMU-RM boot. Other families restore
+	 * the FRTS reservation for the driver's own HS launch. */
+	ret = work->card->family->pmu_rm ? 0 : restore_frts(work);
 	return ret && table->count ?
 		table_failure(work, "final-FRTS", &table->entries[table->count - 1], after, ret) : ret;
 }
@@ -1558,11 +1561,25 @@ static int unlock_transaction_reset(struct unlock_transaction_work *work)
 	 * on this cold dGPU path, even our old in-bounds FRTS reservation.
 	 * kgspIsWpr2Up_TU102 uses HI.VAL != 0, not a LO/HI range comparison.
 	 */
-	if (hi >> 4) {
+	if ((hi >> 4) && !work->card->family->pmu_rm) {
 		dev_err(&work->pdev->dev, "post-FLR WPR2 remains enabled: lo=%#x hi=%#x; stock driver requires HI.VAL=0\n", lo, hi);
 		return GU_RESULT(-EBUSY);
 	}
 	work->state = GU_QUIESCED;
+	/* A10G datacenter GFW wipes SS0/SS1 on FLR reset-exit (issue #410), so the
+	 * verify-only gate below would always fail. Re-apply the unlock selectors
+	 * via host BAR0 writes now that the chip is reset: the privileged launch
+	 * opened FEAT PLM to 0xffffffff and that mask survives the FLR (see
+	 * plm=0xffffffff in the stage=flr log), so host writes are permitted.
+	 * write_selector reads back, so a non-sticking write fails loudly here. */
+	if (work->card->family->pmu_rm) {
+		ret = run_host_writes(work, &work->card->family->host);
+		if (ret)
+			return GU_RESULT(ret);
+		if (read_bar(work, work->card->family->feat_ss0, &ss0) || inaccessible(ss0) ||
+		    read_bar(work, work->card->family->feat_ss1, &ss1) || inaccessible(ss1))
+			return GU_RESULT(-ENODEV);
+	}
 	if (ss0 != GU_SS0_UNLOCK || ss1 != GU_SS1_UNLOCK)
 		return GU_RESULT(-EIO);
 	dev_info(&work->pdev->dev,
@@ -1587,6 +1604,9 @@ int gpu_unlock_610_unlock(const struct gu_device *device, const struct gpu_unloc
 		return -ENOMEM;
 	work->pdev = pci_dev_get(pdev);
 	work->card = device->recipe;
+	if (work->card->family->pmu_rm)
+		dev_warn(&pdev->dev,
+			 "gpu_unlock: A10G needs per-device EnableGpuFirmware=0; else GSP-RM won't bind after handoff (reboot to recover)\n");
 	assets = gpu_unlock_610_bundle_find(shared, work->card->family->fw);
 	booter = gpu_unlock_610_booter_find(shared, work->card->family->booter);
 	if (!assets || !assets->prepared || assets->error || !booter || !booter->fw ||
