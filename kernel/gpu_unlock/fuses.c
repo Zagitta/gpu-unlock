@@ -160,9 +160,15 @@ static void print_topology(struct seq_buf *s, void __iomem *bar, const struct gu
 	for (i = 0; i < layout->gpcs; i++) {
 		u32 status = readl(bar + layout->base + STATUS_OPT_TPC_GPC(i));
 
-		seq_buf_printf(s, "gpc %u disable %08x defect %08x ctrl %08x status %08x\n", i,
-			       readl(bar + layout->tpc_disable[i]), readl(bar + layout->tpc_defect[i]),
-			       readl(bar + layout->base + CTRL_OPT_TPC_GPC(i)), status);
+		if (layout->tpc_disable_cp)
+			seq_buf_printf(s, "gpc %u disable %08x defect %08x disable_cp %08x ctrl %08x status %08x\n", i,
+				       readl(bar + layout->tpc_disable[i]), readl(bar + layout->tpc_defect[i]),
+				       readl(bar + layout->tpc_disable_cp[i]),
+				       readl(bar + layout->base + CTRL_OPT_TPC_GPC(i)), status);
+		else
+			seq_buf_printf(s, "gpc %u disable %08x defect %08x ctrl %08x status %08x\n", i,
+				       readl(bar + layout->tpc_disable[i]), readl(bar + layout->tpc_defect[i]),
+				       readl(bar + layout->base + CTRL_OPT_TPC_GPC(i)), status);
 		if (bad(status) || status & ~mask)
 			valid = false;
 		else if (!(gpc_status & BIT(i)))

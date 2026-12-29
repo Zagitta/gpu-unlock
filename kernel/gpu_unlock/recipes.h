@@ -75,7 +75,7 @@ struct gu_fuse_layout {
 	u8 tpc_bits;  /* TPC mask bits per GPC */
 	u8 gpcs;
 	bool ampere;  /* IFF_SW_FUSING, DISABLE_SW_OVERRIDE_STATUS and TPC_FLOORSWEEP_PLM exist */
-	const u32 *tpc_disable, *tpc_defect;
+	const u32 *tpc_disable, *tpc_defect, *tpc_disable_cp;
 };
 
 /* Where the memory controllers latch the VRAM temperatures, see vram.c. */
@@ -98,10 +98,11 @@ struct gu_family {
 	const struct gu_fuse_layout *fuse;
 	/* selectors: optional feature overrides, first in the Booter sequence.
 	 * privileged: all ordinary configuration through Booter, before ECC.
+	 * tpc_prepare: optional PLM openings needed by host-side TPC unlock.
 	 * relink: repeated before retraining, including after NVIDIA's devinit.
 	 * bar1: coupled to the PCI resource resize.
 	 * handover: restore temporary state and lock what an FLR would reset. */
-	struct gu_write_table selectors, privileged, relink, bar1, handover;
+	struct gu_write_table selectors, privileged, tpc_prepare, relink, bar1, handover;
 	u8 link_speed; /* PCIe generation to retrain to at handover, 0 for none */
 	const struct gu_fw_desc *fw;
 	const struct gu_booter *booter;
@@ -139,5 +140,5 @@ const struct gu_card *gu_card_find(u16 device);
 
 /* Allocates the complete privileged sequence; caller owns *writes. */
 int gu_recipe_prepare(const struct gu_card *card, bool ecc_enabled,
-		      struct gu_reg_write **writes, size_t *count);
+		      bool tpc_unlock, struct gu_reg_write **writes, size_t *count);
 #endif

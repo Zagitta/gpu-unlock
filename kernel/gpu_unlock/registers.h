@@ -231,6 +231,11 @@
 #define GU_TU102_FEAT_READOUT_OFFSET  0x00409668u
 #define GU_TU102_FEAT_SS0_OFFSET      0x00409664u
 #define GU_TU102_FEAT_SS1_OFFSET      0x0040966cu
+#define GU_TU102_FLOORSWEEP_PLM_OFFSET 0x000210dcu
+#define GU_TU102_DEBUGCTRL_PLM_OFFSET 0x000210e0u
+#define GU_SEC2_SCP_CTL_STAT_OFFSET   0x00840408u
+#define GU_GSP_SCP_CTL_STAT_OFFSET    0x00110408u
+#define GU_SCP_CTL_STAT_DEBUG_MODE    (1u << 20)
 /* SS0 has eight 4-bit fields; SS1 has one. Value 8 selects full rate. */
 #define GU_SS0_UNLOCK                 0x88888888u
 #define GU_SS1_UNLOCK                 0x8u

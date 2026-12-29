@@ -34,6 +34,7 @@
 #include "prep.h"
 #include "recipes.h"
 #include "registers.h"
+#include "tpc.h"
 #include "unlock.h"
 #include "vbios.h"
 
@@ -82,6 +83,7 @@ struct unlock_transaction_work {
 	struct gu_write_table privileged;
 	struct gu_reg_write *prepared_writes; /* owned, flattened before firmware starts */
 	bool ecc_enabled;
+	bool tpc_unlock;
 	size_t write_index;
 	unsigned int attempt;
 	u32 frts_lo, frts_hi;
@@ -1643,6 +1645,11 @@ static int unlock_transaction_handover(struct unlock_transaction_work *work)
 	if (ret)
 		return ret;
 	work->state = GU_QUIESCED;
+	if (work->tpc_unlock) {
+		ret = gu_tpc_unlock(&work->pdev->dev, work->bar, work->bar_len, work->card);
+		if (ret)
+			return GU_RESULT(ret);
+	}
 	if (work->ecc_enabled && family->vram == GU_VRAM_GDDR) {
 		ret = gu_vpr_prepare(work->bar, work->bar_len, &work->boot_vpr);
 		if (ret) {
@@ -1789,6 +1796,7 @@ int gpu_unlock_run(const struct gu_device *device, const struct gpu_unlock_share
 		return -ENOMEM;
 	work->pdev = pci_dev_get(pdev);
 	work->card = device->recipe;
+	work->tpc_unlock = device->tpc_unlock;
 	assets = gpu_unlock_bundle_find(shared, work->card->family->fw);
 	booter = gpu_unlock_booter_find(shared, work->card->family->booter);
 	if (!assets || !assets->prepared || assets->error || !booter || !booter->fw ||
@@ -1847,7 +1855,7 @@ int gpu_unlock_run(const struct gu_device *device, const struct gpu_unlock_share
 		ret = -EOPNOTSUPP;
 	}
 	if (!ret) {
-		ret = gu_recipe_prepare(work->card, work->ecc_enabled,
+		ret = gu_recipe_prepare(work->card, work->ecc_enabled, work->tpc_unlock,
 					&work->prepared_writes, &work->privileged.count);
 		if (!ret)
 			work->privileged.entries = work->prepared_writes;
