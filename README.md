@@ -136,6 +136,18 @@ in `/etc/default/grub`, then run `sudo update-grub`.
 (`bootctl status` shows its location).
 - **UKI / generated entries:** add it to `/etc/kernel/cmdline` and regenerate
 your boot images/entries (e.g. `sudo mkinitcpio -P` for mkinitcpio UKIs).
+- **Omarchy:** write the option to `/etc/cmdline.d/gpu-unlock.conf`, then run
+`sudo omarchy-boot-rebuild`. Older Limine installs keep it in
+`KERNEL_CMDLINE[default]` in `/etc/default/limine` and run
+`sudo limine-update`.
+
+**Secure Boot:** the kernel verifies module signatures against its trusted
+keys. Kernels that consult a locally enrolled key (MOK, or UEFI `db`) work
+with DKMS signing. Omarchy's signed kernels only trust their built-in keys and
+ignore MOK and `db` for module verification, so a DKMS-signed `gpu_unlock` is
+refused. Either turn Secure Boot off, or boot a self-managed kernel that
+embeds your own certificate in its trusted keys and sign `gpu_unlock` with
+that key, keeping its boot entry outside `omarchy-boot-sync`.
 
 **Reboot**, then [check the kernel log](#boot-flow-and-opt-in) for the result.
 Upgrading from 2.0? Run `git pull` and `make install`, keep your existing
