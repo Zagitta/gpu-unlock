@@ -223,6 +223,10 @@ static const struct gu_reg_write turing_selectors[] = {
 	GU_WRITE(GU_TU102_FEAT_SS0_OFFSET, GU_SS0_UNLOCK),
 	GU_WRITE(GU_TU102_FEAT_SS1_OFFSET, GU_SS1_UNLOCK),
 };
+static const struct gu_reg_write turing_tpc_prepare[] = {
+	GU_WRITE(GU_TU102_DEBUGCTRL_PLM_OFFSET, 0xffffffff),
+	GU_WRITE(GU_TU102_FLOORSWEEP_PLM_OFFSET, 0xffffffff),
+};
 
 /* Shared Ampere/Ada workaround. Install match/data before arming trap 30. */
 static const struct gu_reg_write p2p_privileged[] = {
@@ -545,6 +549,9 @@ static const u32 tu102_tpc_disable[] = {
 static const u32 tu102_tpc_defect[] = {
 	0x215c8, 0x21508, 0x2150c, 0x21514, 0x21564, 0x215ac,
 };
+static const u32 tu102_tpc_disable_cp[] = {
+	0x21230, 0x21504, 0x215f4, 0x215a0, 0x214c4, 0x214cc,
+};
 static const u32 ga100_tpc_disable[] = {
 	0x820760, 0x820764, 0x820768, 0x82076c, 0x820770, 0x820774, 0x820778, 0x82077c,
 };
@@ -563,6 +570,7 @@ static const u32 ad102_tpc_defect[] = {
 static const struct gu_fuse_layout tu102_fuse = {
 	.base = 0x21000, .addr_bits = 8, .tpc_bits = 6, .gpcs = 6,
 	.tpc_disable = tu102_tpc_disable, .tpc_defect = tu102_tpc_defect,
+	.tpc_disable_cp = tu102_tpc_disable_cp,
 };
 static const struct gu_fuse_layout ga100_fuse = {
 	.base = 0x820000, .addr_bits = 9, .tpc_bits = 8, .gpcs = 8, .ampere = true,
@@ -655,6 +663,7 @@ static const struct gu_family tu102 = {
 	.vram = GU_VRAM_GDDR,
 	.fuse = &tu102_fuse,
 	.selectors = GU_WRITE_TABLE(turing_selectors),
+	.tpc_prepare = GU_WRITE_TABLE(turing_tpc_prepare),
 	.fw = &tu102_fw,
 	.booter = &sec2_tu102,
 	.loader = GU_FW_SEC2_BL_TU102,
@@ -748,7 +757,7 @@ const struct gu_card *gu_card_find(u16 device)
 }
 
 int gu_recipe_prepare(const struct gu_card *card, bool ecc_enabled,
-		      struct gu_reg_write **writes, size_t *count)
+		      bool tpc_unlock, struct gu_reg_write **writes, size_t *count)
 {
 	const struct gu_family *family = card->family;
 	const struct gu_ecc_recipe *ecc = family->ecc;
@@ -757,6 +766,8 @@ int gu_recipe_prepare(const struct gu_card *card, bool ecc_enabled,
 		family->privileged,
 		{ .entries = p2p_privileged,
 		  .count = family->p2p ? ARRAY_SIZE(p2p_privileged) : 0 },
+		tpc_unlock && family->tpc_prepare.count ? family->tpc_prepare :
+			(struct gu_write_table) { },
 		ecc_enabled && ecc ? ecc->prepare : (struct gu_write_table) { },
 	};
 	struct gu_reg_write *prepared;

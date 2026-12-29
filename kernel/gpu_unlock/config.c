@@ -19,6 +19,10 @@ static bool vram_temps = true;
 module_param(vram_temps, bool, 0444);
 MODULE_PARM_DESC(vram_temps, "Default for reporting VRAM temperatures through hwmon (default: on)");
 
+static bool tpc_unlock;
+module_param(tpc_unlock, bool, 0444);
+MODULE_PARM_DESC(tpc_unlock, "Default for unlocking healthy disabled TPCs on Turing (default: off)");
+
 struct gu_rule {
 	struct list_head node;
 	struct gu_options options;
@@ -113,6 +117,7 @@ static int parse_option(struct gu_options *options, unsigned int *specified, cha
 		{ "resume", GU_OPT_RESUME },
 		{ "runtime_resume", GU_OPT_RUNTIME_RESUME },
 		{ "vram_temps", GU_OPT_VRAM_TEMPS },
+		{ "tpc_unlock", GU_OPT_TPC_UNLOCK },
 	};
 	struct gu_hbm_policy *hbm = &options->hbm;
 	char *value = field;
@@ -213,7 +218,7 @@ static const struct kernel_param_ops gpu_ops = {
 };
 module_param_cb(gpu, &gpu_ops, NULL, 0);
 MODULE_PARM_DESC(gpu, "Repeatable all or full PCI address followed by comma-separated settings "
-		 "(unlock, resume, runtime_resume, vram_temps, hbm_idle=off/auto, "
+		 "(unlock, resume, runtime_resume, vram_temps, tpc_unlock, hbm_idle=off/auto, "
 		 "hbm_idle_ms >= 100, hbm_poll_ms=1-20, hbm_idle_ndiv=20 or 40-255, "
 		 "hbm_idle_pldiv=1-8, hbm_idle_refresh=6-48, subject to clock checks)");
 
@@ -294,6 +299,8 @@ struct gu_options gu_config_resolve(const char *pci_name)
 		options.enabled |= GU_OPT_RUNTIME_RESUME;
 	if (vram_temps)
 		options.enabled |= GU_OPT_VRAM_TEMPS;
+	if (tpc_unlock)
+		options.enabled |= GU_OPT_TPC_UNLOCK;
 	if (all_rule)
 		apply_rule(&options, all_rule);
 	if (rule) {

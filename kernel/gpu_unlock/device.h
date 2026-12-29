@@ -11,6 +11,7 @@ struct gu_card;
 struct gu_device {
 	struct pci_dev *pdev;
 	const struct gu_card *recipe;
+	bool tpc_unlock;
 };
 
 #endif

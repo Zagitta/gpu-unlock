@@ -71,6 +71,8 @@ kernel/gpu_unlock/prep.h
 kernel/gpu_unlock/recipes.c
 kernel/gpu_unlock/recipes.h
 kernel/gpu_unlock/registers.h
+kernel/gpu_unlock/tpc.c
+kernel/gpu_unlock/tpc.h
 kernel/gpu_unlock/unlock.c
 kernel/gpu_unlock/unlock.h
 kernel/gpu_unlock/vbios.c

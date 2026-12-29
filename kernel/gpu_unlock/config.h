@@ -11,6 +11,7 @@ enum gu_option {
 	GU_OPT_RESUME = BIT(1),
 	GU_OPT_RUNTIME_RESUME = BIT(2),
 	GU_OPT_VRAM_TEMPS = BIT(3),
+	GU_OPT_TPC_UNLOCK = BIT(4),
 };
 
 struct gu_options {

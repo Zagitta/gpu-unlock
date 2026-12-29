@@ -383,16 +383,19 @@ static int collect_cards(void)
 		struct card *card;
 
 		if (!(options.enabled & GU_OPT_UNLOCK))
-			options.enabled &= ~(GU_OPT_RESUME | GU_OPT_RUNTIME_RESUME);
+			options.enabled &= ~(GU_OPT_RESUME | GU_OPT_RUNTIME_RESUME | GU_OPT_TPC_UNLOCK);
+		if (!recipe->family->tpc_prepare.count)
+			options.enabled &= ~GU_OPT_TPC_UNLOCK;
 		if (kind != GU_VRAM_HBM || !(options.enabled & GU_OPT_UNLOCK))
 			options.hbm.mode = GU_HBM_OFF;
 		if (kind == GU_VRAM_NONE)
 			options.enabled &= ~GU_OPT_VRAM_TEMPS;
-		pci_info(pdev, "gpu_unlock: config unlock=%u resume=%u runtime_resume=%u vram_temps=%u hbm_idle=%s\n",
+		pci_info(pdev, "gpu_unlock: config unlock=%u resume=%u runtime_resume=%u vram_temps=%u tpc_unlock=%u hbm_idle=%s\n",
 			 !!(options.enabled & GU_OPT_UNLOCK),
 			 READ_ONCE(resume) && (options.enabled & GU_OPT_RESUME),
 			 !!(options.enabled & GU_OPT_RUNTIME_RESUME),
 			 !!(options.enabled & GU_OPT_VRAM_TEMPS),
+			 !!(options.enabled & GU_OPT_TPC_UNLOCK),
 			 gu_hbm_mode_names[options.hbm.mode]);
 		if (options.enabled & GU_OPT_VRAM_TEMPS)
 			gu_vram_add(pdev, kind);
@@ -406,6 +409,7 @@ static int collect_cards(void)
 		}
 		card->device.pdev = pci_dev_get(pdev);
 		card->device.recipe = recipe;
+		card->device.tpc_unlock = !!(options.enabled & GU_OPT_TPC_UNLOCK);
 		card->options = options;
 		INIT_DELAYED_WORK(&card->relink, relink_work);
 		list_add_tail(&card->node, &cards);
