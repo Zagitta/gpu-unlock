@@ -9,3 +9,8 @@ set -e
 if [ "$1" = configure ] && command -v update-initramfs >/dev/null; then
 	update-initramfs -u -k all
 fi
+if [ "$1" = configure ] && command -v mokutil >/dev/null &&
+	[ -d /sys/firmware/efi ] &&
+	mokutil --sb-state 2>/dev/null | grep -q 'SecureBoot enabled'; then
+	echo "gpu-unlock: Secure Boot is enabled; ensure the DKMS module is signed and its MOK enrolled, or nvidia will load without the unlock." >&2
+fi

@@ -2,9 +2,10 @@ post_install() {
   cat <<'EOF'
 ==> gpu_unlock now loads ahead of nvidia on every boot but does nothing until
 ==> you opt in on the kernel command line:
-==>   gpu_unlock.targets=all              every unbound RTX 3090
+==>   gpu_unlock.targets=all              every unbound supported RTX card
 ==>   gpu_unlock.targets=0000:21:00.0     only these PCI addresses (comma-separated)
 ==> Remove the option in your bootloader to boot without the unlock.
+==> Secure Boot: the module must be signed and trusted (for example with sbctl).
 ==> See /usr/share/doc/gpu-unlock/README.md.
 EOF
 }

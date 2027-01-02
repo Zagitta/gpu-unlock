@@ -63,5 +63,5 @@ name=gpu-unlock-${version}_$(echo "$krel" | tr - _)-x86_64-1.txz
 # Slackware packages list their files without a leading ./
 tar --owner=0 --group=0 --sort=name --xform='sx^\./\(.\)x\1x' \
 	-C "$pkg" -cJf "$out/$name" .
-(cd "$out" && md5sum "$name" >"$name.md5")
+(cd "$out" && sha256sum "$name" >"$name.sha256")
 echo "$out/$name"

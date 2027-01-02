@@ -2,7 +2,7 @@
 #ifndef GPU_UNLOCK_REGISTERS_H
 #define GPU_UNLOCK_REGISTERS_H
 
-/* BAR0 registers used by the Ampere recipes and firmware transaction.
+/* BAR0 registers used by the GPU family recipes and firmware transaction.
  * Names follow the pinned NVIDIA 610.43.03 register headers and cmpunlocker
  * PLM table. Falcon/FBIF/Falcon2 offsets are relative to their engine bases.
  */

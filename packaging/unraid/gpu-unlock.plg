@@ -19,8 +19,10 @@
 - See &repoURL;
 </CHANGES>
 
-<!-- Every boot: install the module for the running kernel and have it run
-     before nvidia, which the Nvidia Driver plugin loads with modprobe. -->
+<!-- Every boot: install the module for the running kernel and load it before
+     nvidia, which the Nvidia Driver plugin loads with modprobe. No softdep
+     nvidia pre: rule: kmod honours only the first softdep nvidia line and
+     another package's rule could silently override it. -->
 <FILE Run="/bin/bash">
 <INLINE>
 krel=$(uname -r)
@@ -28,17 +30,17 @@ pkg=&name;-&version;_${krel//-/_}-x86_64-1.txz
 dir=&plugin;/packages
 mkdir -p "$dir"
 # Packages of other versions and kernels.
-find "$dir" -type f ! -name "$pkg" ! -name "$pkg.md5" -delete
-if [ ! -f "$dir/$pkg.md5" ]; then
+find "$dir" -type f ! -name "$pkg" ! -name "$pkg.sha256" -delete
+if [ ! -f "$dir/$pkg.sha256" ]; then
   echo "Downloading $pkg"
-  if ! wget -q -O "$dir/$pkg" "&relURL;/$pkg" || ! wget -q -O "$dir/$pkg.md5" "&relURL;/$pkg.md5"; then
-    rm -f "$dir/$pkg" "$dir/$pkg.md5"
+  if ! wget -q -O "$dir/$pkg" "&relURL;/$pkg" || ! wget -q -O "$dir/$pkg.sha256" "&relURL;/$pkg.sha256"; then
+    rm -f "$dir/$pkg" "$dir/$pkg.sha256"
     echo "gpu-unlock: no &version; package for kernel $krel yet, see &repoURL;/issues"
     exit 1
   fi
 fi
-if [ "$(md5sum "$dir/$pkg" | cut -d' ' -f1)" != "$(cut -d' ' -f1 "$dir/$pkg.md5")" ]; then
-  rm -f "$dir/$pkg" "$dir/$pkg.md5"
+if [ "$(sha256sum "$dir/$pkg" | cut -d' ' -f1)" != "$(cut -d' ' -f1 "$dir/$pkg.sha256")" ]; then
+  rm -f "$dir/$pkg" "$dir/$pkg.sha256"
   echo "gpu-unlock: checksum mismatch for $pkg, install the plugin again"
   exit 1
 fi
@@ -49,14 +51,18 @@ depmod -a
 [ -f &plugin;/&name;.cfg ] || echo 'TARGETS="all"' > &plugin;/&name;.cfg
 source &plugin;/&name;.cfg
 printf '%s\n' '# Written by the gpu-unlock plugin from &plugin;/&name;.cfg' \
-  'softdep nvidia pre: gpu_unlock' "options gpu_unlock targets=$TARGETS" > /etc/modprobe.d/&name;.conf
+  "options gpu_unlock targets=$TARGETS" > /etc/modprobe.d/&name;.conf
 
 # The firmware is generated once and kept on the flash drive.
 ln -sfn &plugin;/firmware /lib/firmware/&name;
 gpu-unlock-firmware || true
 
+# Load it here, before the Nvidia Driver plugin modprobes nvidia. The
+# module's init refuses a card nvidia has already bound.
 if [ -d /sys/module/nvidia ] ; then
   [ -d /sys/module/gpu_unlock ] || echo "gpu-unlock: nvidia is already loaded, reboot to unlock"
+elif [ ! -d /sys/module/gpu_unlock ] ; then
+  modprobe gpu_unlock || echo "gpu-unlock: failed to load module"
 fi
 </INLINE>
 </FILE>

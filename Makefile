@@ -24,6 +24,13 @@ NV_SOURCE      := NVIDIA-kernel-module-source-$(NV)
 NV_INSTALLER   := NVIDIA-Linux-x86_64-$(NV)-no-compat32.run
 
 TARBALL := $(abspath $(DISTDIR))/gpu-unlock-$(VERSION).tar.xz
+HOST_SRCS := tests/host/test_parsers.c kernel/gpu_unlock/prep_610.c \
+             kernel/gpu_unlock/layout_610.c kernel/gpu_unlock/gfw_eval.c \
+             kernel/gpu_unlock/payload.c kernel/gpu_unlock/vbios_610.c \
+             kernel/gpu_unlock/recipes.c
+HOST_CFLAGS ?= -std=gnu11 -O1 -g -Wall -Wextra -Werror \
+               -Wno-missing-field-initializers -Wno-unused-const-variable \
+               -fsanitize=address,undefined
 DEBDIR  := $(abspath $(DISTDIR))/deb
 RPMDIR  := $(abspath $(DISTDIR))/rpm
 DEBS    := $(foreach p,dkms firmware,$(DEBDIR)/gpu-unlock-$(p)_$(VERSION)_all.deb)
@@ -31,7 +38,7 @@ DEBS    := $(foreach p,dkms firmware,$(DEBDIR)/gpu-unlock-$(p)_$(VERSION)_all.de
 .PHONY: all dist inputs firmware assets install-dkms install-firmware \
         install-mkinitcpio install-initramfs-tools install-dracut \
         install-licenses arch deb rpm install install-arch install-deb install-rpm \
-        test-module test-packages
+        check test-module test-packages
 
 all:
 
@@ -126,7 +133,7 @@ deb: dist inputs
 		GPU_UNLOCK_INPUTS=$(abspath $(INPUTS)) dpkg-buildpackage -us -uc
 
 install-deb:
-	sudo apt-get build-dep -y $(CURDIR)
+	sudo apt-get build-dep -y .
 	$(MAKE) deb
 	sudo apt-get install -y $(DEBS)
 
@@ -145,6 +152,12 @@ install-rpm:
 
 # Build the module, or build, install and remove the packages, in a
 # container of each distribution.
+check:
+	sh tests/version.sh
+	mkdir -p $(DISTDIR)
+	$(CC) $(HOST_CFLAGS) -I kernel/gpu_unlock $(HOST_SRCS) -o $(DISTDIR)/host-tests
+	./$(DISTDIR)/host-tests
+
 test-module:
 	tests/docker.sh module
 
