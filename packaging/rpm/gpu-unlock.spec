@@ -3,7 +3,7 @@
 Name: gpu-unlock
 Version: 2.0.0
 Release: 1%{?dist}
-Summary: RTX 3090 BF16 unlock before the NVIDIA driver loads
+Summary: GeForce RTX tensor core rate unlock before the NVIDIA driver loads
 License: GPL-2.0-only
 BuildArch: noarch
 Source0: gpu-unlock-%{version}.tar.xz
@@ -18,11 +18,11 @@ BuildRequires: python3
 BuildRequires: zstd
 
 %description
-Kernel module that unlocks RTX 3090 BF16 throughput before the unmodified
-NVIDIA driver binds, opted in on the kernel command line.
+Kernel module that unlocks GeForce RTX tensor core throughput before the
+unmodified NVIDIA driver binds, opted in on the kernel command line.
 
 %package dkms
-Summary: RTX 3090 BF16 unlock kernel source
+Summary: GeForce RTX tensor core rate unlock kernel source
 Requires: dkms
 Requires(post): dkms
 Requires(preun): dkms
@@ -103,6 +103,10 @@ if command -v dracut >/dev/null &&
         modinfo -k "$k" gpu_unlock >/dev/null 2>&1 &&
             dracut --force --kver "$k" || :
     done
+fi
+if [ -d /sys/firmware/efi ] && command -v mokutil >/dev/null &&
+    mokutil --sb-state 2>/dev/null | grep -q 'SecureBoot enabled'; then
+    echo "gpu-unlock: Secure Boot is enabled; ensure the DKMS module is signed and its MOK enrolled, or nvidia will load without the unlock." >&2
 fi
 
 %postun dkms

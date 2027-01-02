@@ -90,7 +90,7 @@ jobs:
           mkdir -p dist
           set -- dist/*.txz
           if [ -e "$1" ]; then
-            gh release upload unraid --clobber dist/*.txz dist/*.md5
+            gh release upload unraid --clobber dist/*.txz dist/*.sha256
           fi
           gh release download unraid -p built.txt -O built.txt 2>/dev/null || : > built.txt
           { cat built.txt; cat dist/*.built 2>/dev/null || :; } | sort -u -o built.txt

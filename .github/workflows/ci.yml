@@ -29,6 +29,8 @@ jobs:
         run: make inputs INPUTS=.inputs
       - name: Verify the inputs
         run: python3 firmware/fetch_artifacts.py --offline .inputs
+      - name: Version pins and host parser tests
+        run: make check
 
   module:
     name: module (${{ matrix.image }})

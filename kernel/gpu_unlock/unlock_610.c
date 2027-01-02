@@ -1483,7 +1483,7 @@ static int unlock_transaction_reset(struct unlock_transaction_work *work)
 		return GU_RESULT(-EIO);
 	if (read_bar(work, GU_PMC_BOOT_0_OFFSET, &chip) || !chip || inaccessible(chip))
 		return GU_RESULT(-ENODEV);
-	/* Ampere PF-FLR requires no engine-reset preconditioning in this cold,
+	/* GA10x/AD10x PF-FLR requires no engine-reset preconditioning in this cold,
 	 * unbound path (no initialized NVLink/P2P). The pinned GA102 rejoin14
 	 * sequence also goes from the early PLM result to FLR. A pre-FLR engine
 	 * hold is not a prerequisite: secure firmware can reject that write.
@@ -1658,7 +1658,7 @@ int gpu_unlock_610_unlock(const struct gu_device *device, const struct gpu_unloc
 	if (work->retained) {
 		/* Firmware may still DMA into these buffers: keep them, the device
 		 * reference and this module until the next power off. */
-		dev_err(&pdev->dev, "firmware did not stop; keeping its DMA buffers until power off\n");
+		dev_err(&pdev->dev, "firmware did not stop; keeping its DMA buffers and this module until a full power off (a reboot alone is not enough)\n");
 		__module_get(THIS_MODULE);
 		return ret;
 	}
